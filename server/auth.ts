@@ -9,17 +9,16 @@ const COOKIE = 'mw_kitchen_device'
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const lifetime = 365 * 86400
 
-function issue(c: Context, token: string) {
-  setCookie(c, COOKIE, token, {
-    path: '/api',
-    sameSite: 'Lax',
-    httpOnly: true,
-    secure: new URL(c.req.url).protocol === 'https:',
-    maxAge: lifetime,
-  })
-}
-
-export function kitchenAuth(db: DatabaseSync, code: string) {
+export function kitchenAuth(db: DatabaseSync, code: string, trustProxy = false) {
+  function issue(c: Context, token: string) {
+    const https =
+      new URL(c.req.url).protocol === 'https:' || (trustProxy && c.req.header('x-forwarded-proto') === 'https')
+    setCookie(c, COOKIE, token, { path: '/api', sameSite: 'Lax', httpOnly: true, secure: https, maxAge: lifetime })
+  }
+  function addressOf(c: Context) {
+    const forwarded = trustProxy && c.req.header('x-forwarded-for')?.split(',')[0].trim()
+    return forwarded || (c.env ? (getConnInfo(c).remote.address ?? 'local') : 'local')
+  }
   const expected = digest(`kitchen:${code}`)
   const failures = new Map<string, number[]>()
   const lookup = db.prepare('select last_seen from devices where token_hash = ? and code_hash = ?')
@@ -40,7 +39,7 @@ export function kitchenAuth(db: DatabaseSync, code: string) {
   }
 
   function unlock(c: Context, value: string) {
-    const address = c.env ? (getConnInfo(c).remote.address ?? 'local') : 'local'
+    const address = addressOf(c)
     const now = Date.now()
     const recent = (failures.get(address) ?? []).filter((t) => now - t < 15 * 60_000)
     if (recent.length >= 8) return c.json({ error: '尝试次数太多，请 15 分钟后再试' }, 429)

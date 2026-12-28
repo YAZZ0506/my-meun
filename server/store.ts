@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { BATCH_SIZE, type KitchenDoc, type Pull, type Push } from '../shared/model.ts'
+import { upgradeDoc } from '../shared/upgrade.ts'
 
 export function openDb(path: string) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
@@ -32,6 +33,9 @@ interface Row {
   updated_at: number
 }
 
+/** 库里可能还有第一版存下的菜谱，读出来时补成新格式；下次有人改它时自然存成新的 */
+const parse = (data: string) => upgradeDoc(JSON.parse(data))
+
 /** 每个文档以最后修改时间合并；即便对方的版本早已拉过，也把冲突胜出的版本带回去。 */
 export function sync(db: DatabaseSync, input: Push): Pull {
   const serverId = getMeta(db, 'serverId')!
@@ -51,7 +55,7 @@ export function sync(db: DatabaseSync, input: Push): Pull {
     for (const change of input.changes) {
       const current = read.get(change.id) as Row | undefined
       if (current && current.updated_at >= change.updatedAt) {
-        result.set(change.id, JSON.parse(current.data))
+        result.set(change.id, parse(current.data))
       } else {
         write.run(change.id, change.updatedAt, ++version, JSON.stringify(change))
       }
@@ -66,7 +70,7 @@ export function sync(db: DatabaseSync, input: Push): Pull {
     .prepare('select data, version from records where version > ? order by version limit ?')
     .all(input.since, BATCH_SIZE) as Pick<Row, 'data' | 'version'>[]
   for (const row of page) {
-    const doc: KitchenDoc = JSON.parse(row.data)
+    const doc = parse(row.data)
     result.set(doc.id, doc)
   }
   const cursor = page.at(-1)?.version ?? version

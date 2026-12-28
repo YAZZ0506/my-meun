@@ -10,6 +10,7 @@ import {
   MAX_DOC_BYTES,
   MAX_PHOTO_BYTES,
   MAX_THUMB_BYTES,
+  PROTOCOL,
   syncRequest,
 } from '../shared/model.ts'
 import { kitchenAuth } from './auth.ts'
@@ -25,9 +26,15 @@ const limit = (maxSize: number) =>
   })
 const unlockBody = z.object({ code: z.string().max(200) })
 
+/** 只收本厨房页面发来的写操作。只比主机名：前面有 HTTPS 反向代理时，这里看到的协议是 http */
+function sameHost(origin: string | undefined, host: string | undefined) {
+  if (!origin) return true
+  return URL.canParse(origin) && new URL(origin).host === host
+}
+
 export function createApp(cfg: Config, db: DatabaseSync, backups = kitchenBackups(db, cfg)) {
   const app = new Hono()
-  const auth = kitchenAuth(db, cfg.accessCode)
+  const auth = kitchenAuth(db, cfg.accessCode, cfg.trustProxy)
   let recognizing = false
 
   app.use('*', async (c, next) => {
@@ -36,16 +43,15 @@ export function createApp(cfg: Config, db: DatabaseSync, backups = kitchenBackup
     c.header('Referrer-Policy', 'no-referrer')
     c.header(
       'Content-Security-Policy',
-      "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'",
+      "default-src 'self'; script-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'",
     )
   })
   app.use('*', compress())
   app.use('/api/*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
-    const origin = c.req.header('origin')
-    if (c.req.method === 'POST' && origin && origin !== new URL(c.req.url).origin) {
+    const host = (cfg.trustProxy && c.req.header('x-forwarded-host')) || c.req.header('host') || new URL(c.req.url).host
+    if (c.req.method === 'POST' && !sameHost(c.req.header('origin'), host))
       return c.json({ error: '只接受来自本厨房的操作' }, 403)
-    }
     await next()
   })
 
@@ -64,7 +70,10 @@ export function createApp(cfg: Config, db: DatabaseSync, backups = kitchenBackup
     await next()
   })
   app.post('/api/sync', limit(BATCH_SIZE * MAX_DOC_BYTES + 4096), async (c) => {
-    const input = syncRequest.safeParse(await c.req.json().catch(() => null))
+    const body = await c.req.json().catch(() => null)
+    // 旧页面不认识新格式的菜谱，先别给它数据；它没传上来的改动还在手机里，刷新后会自动升级再传
+    if (body && body.v !== PROTOCOL) return c.json({ error: '厨房更新了：关掉页面重新打开一次，记录都还在' }, 426)
+    const input = syncRequest.safeParse(body)
     if (!input.success) return c.json({ error: '记录格式不对，改动仍保存在手机上' }, 400)
     return c.json(sync(db, input.data))
   })

@@ -1,5 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { accessSync, constants, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { request as http } from 'node:http'
+import { request as https } from 'node:https'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -37,19 +39,38 @@ function install() {
   execFileSync('launchctl', ['bootstrap', domain, plist], { stdio: 'inherit' })
 }
 
+/** 查一下本机的服务。证书通常只签给局域网的名字，用 127.0.0.1 连时不校验 */
+function health(cfg, host) {
+  return new Promise((resolve) => {
+    const options = { host, port: cfg.port, path: '/api/health', timeout: 1500, rejectUnauthorized: false }
+    const req = (cfg.tls ? https : http)(options, (res) => {
+      let body = ''
+      res.on('data', (part) => (body += part))
+      res.on('end', () => {
+        try {
+          resolve(JSON.parse(body))
+        } catch {
+          resolve(null)
+        }
+      })
+    })
+    req.on('timeout', () => req.destroy())
+    req.on('error', () => resolve(null))
+    req.end()
+  })
+}
+
 async function status(cfg) {
   if (!installed()) throw new Error('未安装喵汪厨房')
   const host = cfg.host === '0.0.0.0' ? '127.0.0.1' : cfg.host
   for (let attempt = 0; attempt < 12; attempt++) {
-    const health = await fetch(`http://${host}:${cfg.port}/api/health`, { signal: AbortSignal.timeout(1500) })
-      .then((r) => r.json())
-      .catch(() => null)
-    if (health?.ok && health.app === 'miaowang-kitchen') {
+    const reply = await health(cfg, host)
+    if (reply?.ok && reply.app === 'miaowang-kitchen') {
       const name =
         cfg.host === '0.0.0.0'
           ? `${execFileSync('scutil', ['--get', 'LocalHostName'], { encoding: 'utf8' }).trim()}.local`
           : host
-      console.log(`喵汪厨房运行中：http://${name}:${cfg.port}/`)
+      console.log(`喵汪厨房运行中：${cfg.tls ? 'https' : 'http'}://${name}:${cfg.port}/`)
       return
     }
     await delay(350)

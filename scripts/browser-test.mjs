@@ -1,5 +1,9 @@
-// 两个独立浏览器上下文、一次性口令和临时照片目录。绝不连接常驻厨房或账本。
+// 用本机 Chrome 把主要流程真的点一遍。每个场景有自己的临时数据库、照片目录和浏览器上下文，
+// 互不影响、同时跑；绝不连接常驻的厨房或账本。先 npm run build。
+//   npm run test:browser            全部
+//   npm run test:browser -- 买菜     只跑名字里带「买菜」的
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
@@ -12,176 +16,412 @@ import { createApp } from '../server/app.ts'
 import { root } from '../server/config.ts'
 import { openDb } from '../server/store.ts'
 
-const db = openDb(':memory:')
-const dir = await mkdtemp(join(tmpdir(), 'kitchen-browser-'))
-const cfg = {
-  dataDir: dir,
-  backupDir: join(dir, 'backup'),
-  accessCode: randomUUID(),
-  webDir: join(root, 'dist/client'),
-  ocrPath: join(root, 'dist/kitchen-ocr'),
+const review = join(root, 'dist/review')
+const ocrPath = join(root, 'dist/kitchen-ocr')
+const PHONE = {
+  viewport: { width: 390, height: 844 },
+  deviceScaleFactor: 2,
+  isMobile: true,
+  hasTouch: true,
+  locale: 'zh-CN',
+  timezoneId: 'America/New_York',
 }
-const app = createApp(cfg, db)
-const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' })
-await once(server, 'listening')
-const url = `http://127.0.0.1:${server.address().port}`
-const errors = []
-const button = (p, name) => p.getByRole('button', { name, exact: true })
-const link = (p, name) => p.getByRole('link', { name, exact: true })
-const field = (p, name) => p.getByLabel(name).filter({ visible: true })
-const visible = (locator) => locator.waitFor({ state: 'visible' })
-let browser
+const LAPTOP = { viewport: { width: 1180, height: 860 }, locale: 'zh-CN', timezoneId: 'America/New_York' }
 
-async function checkWidth(page) {
-  const size = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth])
-  assert.ok(size[0] <= size[1], `${page.url()} 在 ${size[1]} 宽时发生横向溢出：${size[0]}`)
-}
+const button = (p, name, exact = true) => p.getByRole('button', { name, exact }).filter({ visible: true }).first()
+const field = (p, name) => p.getByLabel(name, { exact: true }).filter({ visible: true }).first()
+const text = (p, value, exact = false) => p.getByText(value, { exact }).filter({ visible: true }).first()
+const seen = (locator) => locator.waitFor({ state: 'visible' })
+const tab = (p, name) => p.getByRole('navigation').getByRole('button', { name, exact: true })
 
-async function login(p, name) {
-  p.setDefaultTimeout(8500)
-  p.on('pageerror', (error) => errors.push(error.message))
-  await p.goto(url)
-  await field(p, '家庭口令').fill(cfg.accessCode)
-  await button(p, '进入厨房').click()
-  await button(p, `我是${name}`).click()
-  await visible(link(p, '菜谱'))
+/** 一张带拍摄时间的“照片” */
+async function picture(color, taken) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="700"><rect width="900" height="700" fill="#d9c7a8"/><circle cx="450" cy="350" r="290" fill="#fbf8f1"/><circle cx="450" cy="350" r="215" fill="${color}"/></svg>`
+  let image = sharp(Buffer.from(svg)).jpeg()
+  if (taken) image = image.withExif({ IFD2: { DateTimeOriginal: taken } })
+  return { name: '饭.jpg', mimeType: 'image/jpeg', buffer: await image.toBuffer() }
 }
 
-async function sync(page) {
-  await page.getByRole('link', { name: /我的厨房/ }).click()
-  const response = page.waitForResponse((r) => r.url().endsWith('/api/sync') && r.ok())
-  await button(page, '立即同步').click()
-  await response
-  await visible(page.getByText('已同步', { exact: true }))
-  await link(page, '返回').click()
-}
-
-try {
-  browser = await chromium.launch({ channel: 'chrome', headless: true })
-  const phone = await browser.newPage({
-    viewport: { width: 390, height: 844 },
-    isMobile: true,
-    hasTouch: true,
-    locale: 'zh-CN',
-  })
-  const other = await browser.newPage({ viewport: { width: 1180, height: 860 }, locale: 'zh-CN' })
-  await login(phone, '喵喵')
-  await checkWidth(phone)
-  await link(phone, '存第一道菜').click()
-  await field(phone, '原始分享文案或链接').fill(
-    '【番茄炒蛋 - 家常菜 | 小红书】 http://xhslink.com/a/kitchen 复制链接打开',
-  )
-  assert.equal(await field(phone, '菜名').inputValue(), '番茄炒蛋')
-  await field(phone, '标签').fill('家常菜、快手菜')
-  await button(phone, '想做').click()
-  const screenshot = await sharp(
-    Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="370">
-    <rect width="1100" height="370" fill="white"/><g font-family="PingFang SC" font-size="55" fill="black">
-    <text x="45" y="110">食材：番茄 2 个、鸡蛋 3 个</text><text x="45" y="240">做法：先炒鸡蛋，再放番茄。</text></g></svg>`),
-  )
-    .png()
-    .toBuffer()
-  const plate = {
-    name: '晚饭.jpg',
-    mimeType: 'image/jpeg',
-    buffer: await sharp('client/public/dish.svg').jpeg().toBuffer(),
+async function kitchen(browser, name, run) {
+  const db = openDb(':memory:')
+  const dir = await mkdtemp(join(tmpdir(), 'kitchen-browser-'))
+  const cfg = {
+    dataDir: dir,
+    backupDir: join(dir, 'backup'),
+    accessCode: randomUUID(),
+    webDir: join(root, 'dist/client'),
+    ocrPath,
+    tls: null,
+    trustProxy: false,
   }
-  await field(phone, '从截图识别食材和步骤').setInputFiles({
-    name: '菜谱.png',
-    mimeType: 'image/png',
-    buffer: screenshot,
-  })
-  await button(phone, '确认追加').waitFor({ timeout: 35_000 })
-  assert.match(await field(phone, '识别出的食材').inputValue(), /番茄/)
-  assert.match(await field(phone, '识别出的步骤').inputValue(), /鸡蛋/)
-  await button(phone, '确认追加').click()
-  await button(phone, '添加来源').click()
-  await field(phone, '原始分享文案或链接').fill('打开抖音，https://v.douyin.com/kitchen/ 看视频')
-  await field(phone, '作者或版本名').fill('少油版')
-  await checkWidth(phone)
-  await button(phone, '保存菜谱').click()
-  await visible(link(phone, '打开原帖'))
-  assert.equal(await link(phone, '打开原帖').getAttribute('href'), 'http://xhslink.com/a/kitchen')
-  await button(phone, '抖音 · 少油版').click()
-  assert.equal(await link(phone, '打开原帖').getAttribute('href'), 'https://v.douyin.com/kitchen/')
-  await button(phone, '小红书').click()
-  await link(phone, '记一次做菜').click()
-  await field(phone, '开饭时间').fill('2026-12-22T18:30')
-  await button(phone, '晚餐').click()
-  await button(phone, '一起做').click()
-  await field(phone, '添加全桌照').setInputFiles(plate)
-  await visible(button(phone, '查看照片 1'))
-  await field(phone, '添加成品照').setInputFiles(plate)
-  await visible(button(phone, '查看照片 1').nth(1))
-  await phone.getByRole('button', { name: /额外步骤/ }).click()
-  await field(phone, '额外步骤或调整').fill('先把番茄炒出汁')
-  await field(phone, '下次提醒').fill('少放半勺糖')
-  await button(phone, '添加菜品').click()
-  await field(phone, '搜菜谱，或输入新菜名').fill('青菜汤')
-  await button(phone, '新建「青菜汤」并选中').click()
-  await button(phone, '加入这顿饭 · 1 道').click()
-  await checkWidth(phone)
-  await button(phone, '记好这顿饭').click()
-  await visible(phone.getByText('12月22日的晚餐'))
-  await checkWidth(phone)
-  await link(phone, '返回').click()
-  await sync(phone)
-  await checkWidth(phone)
-  await login(other, '汪汪')
-  await field(other, '搜菜名、食材、标签或来源').fill('鸡蛋')
-  await other.locator('.recipe-card:visible').getByText('番茄炒蛋').click()
-  await visible(other.getByText('上次是喵喵和汪汪做的'))
-  await visible(other.locator('.last-time').getByText(/少放半勺糖/))
-  await button(other, '上次成品 1').click()
-  await visible(other.getByRole('img', { name: '照片大图' }))
-  await button(other, '关闭').click()
-  await link(other, '编辑菜谱').click()
-  await field(other, '做法步骤').fill('新做法：鸡蛋最后下锅')
-  await button(other, '保存菜谱').click()
-  await other.getByRole('link', { name: /看整桌/ }).click()
-  await other.getByText('当时的做法 · 小红书').click()
-  await visible(other.getByText(/先炒鸡蛋/))
-  await checkWidth(other)
-  await link(other, '返回').click()
-  await sync(other)
-  await sync(phone)
-  await phone.locator('.recipe-card:visible').getByText('番茄炒蛋').click()
-  await visible(phone.getByText('新做法：鸡蛋最后下锅'))
-  await visible(phone.getByRole('img', { name: '上次成品 1' }))
-  await checkWidth(phone)
-  await phone.locator('.toast').waitFor({ state: 'hidden' })
-  await mkdir(join(root, 'dist/review'), { recursive: true })
-  await phone.screenshot({ path: join(root, 'dist/review/recipe.png') })
+  const server = serve({ fetch: createApp(cfg, db).fetch, port: 0, hostname: '127.0.0.1' })
+  await once(server, 'listening')
+  const url = `http://127.0.0.1:${server.address().port}`
+  const contexts = []
+  const problems = []
+  let shot = 0
 
-  await phone.context().setOffline(true)
-  await link(phone, '再做一次').click()
-  await field(phone, '添加成品照').setInputFiles(plate)
-  await visible(button(phone, '查看照片 1'))
-  await button(phone, '记好这顿饭').click()
-  await visible(phone.getByRole('heading', { name: '番茄炒蛋', exact: true }))
-  await link(phone, '返回').click()
-  await visible(phone.getByText('未连上 Mac'))
-  const uploaded = phone.waitForResponse(
-    (r) => r.url().includes('/api/photos/') && r.request().method() === 'POST' && r.ok(),
-  )
-  await phone.context().setOffline(false)
-  await uploaded
-  await sync(other)
-  await visible(other.getByText(/做过 2 次/))
-  await other.goto(`${url}/recipes/new#share=${encodeURIComponent('【糖醋排骨】 https://xhslink.com/a/recipe')}`)
-  assert.equal(await field(other, '菜名').inputValue(), '糖醋排骨')
-  await checkWidth(other)
-  assert.deepEqual(errors, [])
-  console.log('已验证：双身份、截图 OCR、两种来源、快捷指令入口、照片、整餐、历史快照、离线重连与两端同步。')
-} catch (error) {
-  for (const context of browser?.contexts() ?? []) {
-    for (const page of context.pages()) console.error(page.url(), await page.locator('body').innerText())
+  async function open(who, options = PHONE, extra = {}) {
+    const context = await browser.newContext({ ...options, serviceWorkers: 'block', ...extra })
+    contexts.push(context)
+    const page = await context.newPage()
+    page.setDefaultTimeout(7000)
+    page.on('pageerror', (e) => problems.push(e.message))
+    page.on(
+      'console',
+      (m) =>
+        m.type() === 'error' &&
+        !/Failed to load resource|ERR_INTERNET_DISCONNECTED/.test(m.text()) &&
+        problems.push(m.text()),
+    )
+    await page.goto(url)
+    await field(page, '家庭口令').fill(cfg.accessCode)
+    await button(page, '进厨房').click()
+    await button(page, `我是${who}`).click()
+    await seen(tab(page, '餐桌'))
+    return page
   }
-  console.error(errors)
-  throw error
-} finally {
-  await browser?.close()
-  server.close()
-  db.close()
-  await rm(dir, { recursive: true, force: true })
+  async function sync(page) {
+    await tab(page, '我们').click()
+    const done = page.waitForResponse((r) => r.url().endsWith('/api/sync') && r.ok())
+    await button(page, '同步', false).click()
+    await done
+    await seen(text(page, '同步过'))
+  }
+  /** 横向不能滚；顺手留一张图给人看 */
+  async function check(page, label) {
+    const [content, width] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth])
+    assert.ok(content <= width, `${label} 在 ${width} 宽时横向溢出到 ${content}`)
+    await page.waitForTimeout(260)
+    await page.screenshot({ path: join(review, `${name}-${String(++shot).padStart(2, '0')}-${label}.png`) })
+  }
+
+  try {
+    await run({ url, open, sync, check, db })
+    assert.deepEqual(problems, [], '页面报错')
+  } catch (error) {
+    for (const context of contexts)
+      for (const page of context.pages()) {
+        await page.screenshot({ path: join(review, `失败-${name}.png`) }).catch(() => {})
+        console.error(
+          `[${name}] ${page.url()}\n${(
+            await page
+              .locator('body')
+              .innerText()
+              .catch(() => '')
+          ).slice(0, 1200)}`,
+        )
+      }
+    throw error
+  } finally {
+    await Promise.all(contexts.map((c) => c.close()))
+    server.close()
+    db.close()
+    await rm(dir, { recursive: true, force: true })
+  }
 }
+
+const SCENES = {
+  /** 贴文案 → 整理 → 改用量 → 加照片和场景 → 换人数 → 做菜模式 → 记一顿 → 另一部手机看到并打分 */
+  async 菜谱({ open, sync, check }) {
+    const [phone, other] = await Promise.all([open('喵喵'), open('汪汪', LAPTOP)])
+    await tab(phone, '菜谱').click()
+    await button(phone, '存第一道菜').click()
+    await button(phone, '粘贴做法', false).click()
+    await field(phone, '做法原文').fill(
+      '【番茄炒蛋 - 阿姨的厨房 | 小红书】http://xhslink.com/a/kitchen\n2人份\n食材：番茄 2 个、鸡蛋 3 个\n调料：盐 1/2 小勺\n做法：\n1. 番茄切块，鸡蛋打散\n2. 番茄下锅炒 2 秒钟\n3. 鸡蛋回锅，炒 6 秒出锅\n#快手晚饭 #我的日常',
+    )
+    await seen(text(phone, '食材 3 样'))
+    await check(phone, '粘贴预览')
+    await button(phone, '放进菜谱').click()
+    assert.equal(await field(phone, '菜名').inputValue(), '番茄炒蛋')
+    assert.equal(await field(phone, '作者或版本名').inputValue(), '阿姨的厨房')
+    await seen(button(phone, '快手晚饭').and(phone.locator('[aria-pressed="true"]')))
+    assert.equal(await phone.getByText('我的日常').count(), 0)
+
+    await button(phone, '食材库').click()
+    await field(phone, '搜食材，也可以搜英文名').fill('scallion')
+    await button(phone, '小葱').click()
+    await field(phone, '搜食材，也可以搜英文名').fill('老干妈牛油')
+    await button(phone, '加「老干妈牛油」').click()
+    await check(phone, '食材库')
+    await button(phone, '选好了', false).click()
+    await button(phone, '小葱的用量').click()
+    await button(phone, '4').click()
+    assert.equal(await phone.getByRole('dialog').getByLabel('小葱的用量').inputValue(), '4 根')
+    await check(phone, '改用量')
+    await button(phone, '好').click()
+
+    await phone.getByLabel('菜的照片').setInputFiles(await picture('#d9482b'))
+    await seen(phone.getByText('封面', { exact: true }))
+    await phone.getByLabel('给第 1 步加图').setInputFiles([await picture('#e25c36'), await picture('#f2b632')])
+    await seen(button(phone, '步骤图第 2 张', false))
+    // 裁一下封面
+    await button(phone, '菜的照片第 1 张', false).click()
+    await button(phone, '裁剪、旋转').click()
+    await button(phone, '方形').click()
+    await seen(phone.getByAltText('要裁的照片'))
+    await check(phone, '裁剪')
+    await button(phone, '就要这块').click()
+    await phone.getByAltText('要裁的照片').waitFor({ state: 'hidden' })
+    await check(phone, '编辑菜谱')
+    await button(phone, '存好').click()
+
+    await seen(phone.getByRole('heading', { name: '番茄炒蛋', exact: true }))
+    assert.equal(await phone.getByRole('link', { name: '看原帖' }).getAttribute('href'), 'http://xhslink.com/a/kitchen')
+    await button(phone, '几个人吃加一').click()
+    await button(phone, '几个人吃加一').click()
+    await seen(text(phone, '6 个', true))
+    await seen(text(phone, '8 根', true))
+    await check(phone, '菜谱详情')
+    await button(phone, '加进买菜清单').click()
+    await seen(text(phone, '5 样加进买菜清单'))
+
+    await button(phone, '开始做').click()
+    await seen(text(phone, '先备料'))
+    await seen(text(phone, '4 人份'))
+    await button(phone, '开火').click()
+    await check(phone, '做菜模式')
+    await button(phone, '下一步').click()
+    await button(phone, '开始计时 6 秒', false)
+      .waitFor({ state: 'hidden' })
+      .catch(() => {})
+    await button(phone, '下一步').click()
+    await button(phone, '开始计时 6 秒').click()
+    await seen(text(phone, '到点啦'))
+    await button(phone, '点我停下', false).click({ force: true })
+    await button(phone, '做好了').click()
+    await button(phone, '记下这一顿').click()
+
+    await phone.getByLabel('拍照或选照片').setInputFiles(await picture('#b5341d'))
+    await button(phone, '一起做').click()
+    await button(phone, '成品照、评分、下次记得').click()
+    await button(phone, '5 分：绝了').click()
+    await field(phone, '下次记得').fill('少放半勺糖')
+    await check(phone, '记一顿')
+    await button(phone, '记好了').click()
+    await seen(text(phone, '下次：少放半勺糖'))
+    // 从哪儿来回哪儿去：先回菜谱，再回列表
+    await button(phone, '返回').click()
+    await seen(text(phone, '做过 1 次'))
+    await button(phone, '返回').click()
+    await sync(phone)
+
+    await sync(other)
+    await tab(other, '餐桌').click()
+    await button(other, '番茄炒蛋', false).click()
+    await button(other, '3 分：好吃').click()
+    await button(other, '我来说').click()
+    await field(other, '我想说的').fill('汤汁拌饭绝了')
+    await button(other, '说好了').click()
+    await seen(text(other, '汤汁拌饭绝了'))
+    await check(other, '电脑上的一顿饭')
+    // 改了菜谱，那天照着做的内容不变
+    await button(other, '菜谱').click()
+    await seen(text(other, '少放半勺糖'))
+    await check(other, '电脑上的菜谱')
+    await button(other, '编辑菜谱').click()
+    await field(other, '第 1 步').fill('改过的第一步')
+    await button(other, '存好').click()
+    await seen(text(other, '改过的第一步'))
+    await button(other, '返回').click()
+    await button(other, '当时照着做的').click()
+    await seen(text(other, '番茄切块，鸡蛋打散'))
+    await button(other, '返回').click()
+    await sync(other)
+    await sync(phone)
+    await tab(phone, '餐桌').click()
+    await button(phone, '番茄炒蛋', false).click()
+    await seen(text(phone, '汤汁拌饭绝了'))
+    await seen(text(phone, '好吃', true))
+    await check(phone, '两人都打了分')
+  },
+
+  /** 截图交给 Mac 认字；认不出或没连上时截图还在 */
+  async 识字({ open, check }) {
+    if (!existsSync(ocrPath)) return console.warn('没有 dist/kitchen-ocr，跳过识字（需要在 macOS 上 npm run build）')
+    const phone = await open('喵喵')
+    const shot = await sharp(
+      Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="640"><rect width="1100" height="640" fill="white"/><g font-family="PingFang SC" font-size="52" fill="black">
+      <text x="45" y="100">食材</text><text x="45" y="190">番茄 2 个</text><text x="45" y="280">鸡蛋 3 个</text><text x="45" y="390">做法</text><text x="45" y="480">1. 先炒鸡蛋盛出</text><text x="45" y="570">2. 再炒番茄 3 分钟</text></g></svg>`),
+    )
+      .png()
+      .toBuffer()
+    await phone.goto(`${new URL(phone.url()).origin}/recipes/new`)
+    await phone.getByLabel('选截图来识字').setInputFiles({ name: '菜谱.png', mimeType: 'image/png', buffer: shot })
+    await button(phone, '放进菜谱').and(phone.locator(':enabled')).waitFor({ timeout: 40_000 })
+    await seen(text(phone, '食材 2 样'))
+    await check(phone, '认出来的字')
+    await button(phone, '放进菜谱').click()
+    await field(phone, '菜名').fill('番茄炒蛋')
+    await seen(text(phone, '存下的截图'))
+    await button(phone, '存好').click()
+    await seen(text(phone, '先炒鸡蛋盛出'))
+    await seen(phone.getByRole('button', { name: /开始计时 3\s*分钟/ }))
+  },
+
+  /** 出去吃、从相册补记、日历、搜索、编辑和删除 */
+  async 餐桌({ open, check }) {
+    const phone = await open('汪汪')
+    await check(phone, '空餐桌')
+    await button(phone, '记第一顿').click()
+    await button(phone, '出去吃').click()
+    await field(phone, '店名').fill('鼎泰丰')
+    await field(phone, '点了什么').fill('小笼包、酸辣汤')
+    await phone.keyboard.press('Enter')
+    await seen(button(phone, '去掉酸辣汤'))
+    await button(phone, '4 分：很好吃').click()
+    await field(phone, '想记住点什么').fill('排了很久')
+    await check(phone, '出去吃')
+    await button(phone, '记好了').click()
+    await button(phone, '想在家做').first().click()
+    await seen(text(phone, '放进想做里了'))
+    await check(phone, '外面的一顿')
+    await button(phone, '返回').click()
+
+    await button(phone, '记一顿或存菜谱').click()
+    await check(phone, '加号')
+    await button(phone, '从相册补记以前的饭', false).click()
+    await phone
+      .getByLabel('从相册选照片')
+      .setInputFiles([
+        await picture('#6d9c3f', '2026:11:03 18:30:00'),
+        await picture('#93401f', '2026:11:03 18:41:00'),
+        await picture('#e9c479', '2026:11:05 12:10:00'),
+      ])
+    await seen(text(phone, '3 张照片分成了 2 顿'))
+    await check(phone, '补记')
+    await button(phone, '记下这 2 顿').click()
+    await seen(text(phone, '补记了 2 顿'))
+    await seen(text(phone, '11月5日'))
+    await seen(text(phone, '晚餐 18:30'))
+    await button(phone, '看日历').click()
+    await button(phone, '上个月').click()
+    await seen(button(phone, '11月3日，1 顿'))
+    await button(phone, '11月3日，1 顿').click()
+    await check(phone, '日历')
+    await button(phone, '看时间线').click()
+    await button(phone, '搜索吃过的饭').click()
+    await field(phone, '搜菜名、店名、备注、日期').fill('鼎泰丰')
+    await seen(text(phone, '找到 1 顿'))
+    await button(phone, '小笼包', false).click()
+    await button(phone, '编辑这顿饭').click()
+    // 切回在家做，点过的菜名带过去；再切出来也不丢
+    await button(phone, '在家做').click()
+    await seen(phone.getByRole('heading', { name: '小笼包' }))
+    await button(phone, '出去吃').click()
+    await seen(button(phone, '去掉小笼包'))
+    await button(phone, '返回').click()
+    await button(phone, '不要这次的改动').click()
+    await seen(text(phone, '鼎泰丰', true))
+    await button(phone, '编辑这顿饭').click()
+    await button(phone, '删掉这顿饭').click()
+    await button(phone, '删掉').click()
+    await seen(text(phone, '删掉了'))
+    await seen(text(phone, '没找到「鼎泰丰」'))
+  },
+
+  /** 一个人点菜，另一个人看到；一起买菜，勾掉的两边都勾 */
+  async 买菜({ open, sync, check, url }) {
+    const [phone, other] = await Promise.all([open('喵喵'), open('汪汪')])
+    await phone.goto(
+      `${url}/recipes/new#share=${encodeURIComponent('【糖醋排骨 - 老王 | 小红书】 https://xhslink.com/a/recipe')}`,
+    )
+    assert.equal(await field(phone, '菜名').inputValue(), '糖醋排骨')
+    await field(phone, '写一样食材').fill('排骨 500 克、番茄 2 个')
+    await phone.keyboard.press('Enter')
+    await button(phone, '加一步').click()
+    await field(phone, '第 1 步').fill('排骨焯水')
+    await phone.keyboard.press('Enter')
+    await phone.keyboard.type('糖醋汁收浓')
+    await button(phone, '存好').click()
+    await seen(text(phone, '糖醋汁收浓'))
+    await button(phone, '排进菜单').click()
+    await button(phone, '今天', false).click()
+    await seen(text(phone, '今天的菜单加上了糖醋排骨'))
+    await button(phone, '返回').click()
+    await tab(phone, '菜单').click()
+    await button(phone, '点菜', true).click()
+    await field(phone, '搜菜谱，或者直接写菜名').fill('妈妈的红烧肉')
+    await button(phone, '加「妈妈的红烧肉」').click()
+    await button(phone, '就点这些', false).click()
+    await seen(text(phone, '妈妈的红烧肉'))
+    await button(phone, '抽一道').count()
+    await check(phone, '菜单')
+    await button(phone, '把这几天要买的加进清单').click()
+    await field(phone, '要买什么').fill('西红柿 3 个')
+    await phone.keyboard.press('Enter')
+    // 番茄和西红柿合成一行
+    await seen(text(phone, '5 个', true))
+    await seen(text(phone, '≈ 1.1 磅'))
+    await check(phone, '买菜')
+    await sync(phone)
+    await sync(other)
+    await tab(other, '菜单').click()
+    await seen(text(other, '妈妈的红烧肉'))
+    await button(other, '买菜', false).click()
+    await button(other, '排骨', true).click()
+    await seen(text(other, '买好了 1 样'))
+    await sync(other)
+    await sync(phone)
+    await tab(phone, '菜单').click()
+    await seen(text(phone, '买好了 1 样'))
+  },
+
+  /** 出门没网照样记；写到一半页面被清掉能接着写；装到桌面后离线也打得开 */
+  async 离线({ open, sync, check, url }) {
+    const [phone, other] = await Promise.all([open('喵喵', PHONE, { serviceWorkers: 'allow' }), open('汪汪')])
+    await phone.evaluate(() => navigator.serviceWorker.ready.then(() => new Promise((r) => setTimeout(r, 600))))
+    await phone.context().setOffline(true)
+    await button(phone, '记一顿或存菜谱').click()
+    await phone.getByLabel('拍照或选照片，记一顿饭').setInputFiles(await picture('#4c7a2c', '2026:12:01 19:20:00'))
+    await seen(button(phone, '这顿的照片第 1 张', false))
+    // 时间跟着照片走
+    await phone.waitForFunction(() => document.querySelector('[aria-label="吃饭时间"]')?.value === '2026-12-01T19:20')
+    await button(phone, '做了什么菜').click()
+    await field(phone, '搜菜谱，或者直接写菜名').fill('清炒豆苗')
+    await button(phone, '加「清炒豆苗」').click()
+    await button(phone, '加到这顿', false).click()
+    await field(phone, '想记住点什么').fill('停电那天点着蜡烛吃的')
+    await phone.waitForTimeout(700)
+    await phone.reload()
+    await seen(text(phone, '接着上次没写完的'))
+    assert.equal(await field(phone, '想记住点什么').inputValue(), '停电那天点着蜡烛吃的')
+    await phone.goto(url)
+    await seen(text(phone, '没写完'))
+    await check(phone, '没写完的')
+    await button(phone, '接着写').click()
+    await seen(phone.getByRole('heading', { name: '清炒豆苗' }))
+    await button(phone, '记好了').click()
+    await seen(phone.getByRole('heading', { name: '12月1日晚餐' }).or(text(phone, '晚餐')))
+    await button(phone, '返回').click()
+    await tab(phone, '我们').click()
+    await seen(text(phone, '项待传'))
+    const uploaded = phone.waitForResponse(
+      (r) => r.url().includes('/api/photos/') && r.request().method() === 'POST' && r.ok(),
+    )
+    await phone.context().setOffline(false)
+    await uploaded
+    await sync(phone)
+    await sync(other)
+    await tab(other, '餐桌').click()
+    await button(other, '清炒豆苗', false).click()
+    await button(other, '看大图：12月1日的晚餐 1').click()
+    await seen(other.getByRole('dialog', { name: '看大图' }))
+    await other.waitForFunction(() => document.querySelectorAll('[role=dialog] img').length >= 2)
+    await check(other, '看大图')
+    await button(other, '关闭').click()
+  },
+}
+
+await mkdir(review, { recursive: true })
+const wanted = process.argv.slice(2)
+const names = Object.keys(SCENES).filter((n) => !wanted.length || wanted.some((w) => n.includes(w)))
+const browser = await chromium.launch({ channel: 'chrome', headless: true })
+const started = Date.now()
+const results = await Promise.allSettled(names.map((name) => kitchen(browser, name, SCENES[name])))
+await browser.close()
+for (const [i, r] of results.entries())
+  console.log(r.status === 'fulfilled' ? `✓ ${names[i]}` : `✗ ${names[i]}：${r.reason?.message ?? r.reason}`)
+console.log(`用时 ${((Date.now() - started) / 1000).toFixed(1)} 秒，截图在 dist/review`)
+process.exit(results.every((r) => r.status === 'fulfilled') ? 0 : 1)

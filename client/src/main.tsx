@@ -1,22 +1,19 @@
 import { createRoot } from 'react-dom/client'
-import App from './App'
-import { db } from './db'
-import { startSync } from './sync'
+import App, { Crash } from './App'
+import { db } from './lib/db'
+import { watchKeyboard } from './lib/screen'
+import { startSync } from './lib/sync'
 import './styles.css'
 
 const root = createRoot(document.getElementById('root')!)
-db.open()
-  .then(() => {
+/** iOS 偶尔会卡在打开本机数据库这一步，重新加载一次就好；总得给个说法，不能一直转 */
+const slow = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('手机里的数据一直没有打开')), 15_000))
+
+watchKeyboard()
+Promise.race([db.open(), slow]).then(
+  () => {
     startSync()
     root.render(<App />)
-  })
-  .catch(() => {
-    root.render(
-      <main className="empty welcome">
-        <p>打不开手机里的菜谱。请检查浏览器的储存空间后重试。</p>
-        <button className="btn primary" onClick={() => location.reload()}>
-          重新打开
-        </button>
-      </main>,
-    )
-  })
+  },
+  (error) => root.render(<Crash error={error} />),
+)
