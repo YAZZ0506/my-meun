@@ -74,11 +74,12 @@ it('单条校验失败不部分落库；旧版本冲突返回服务端较新的�
   expect(await conflict.json()).toMatchObject({ changes: [dish], cursor: saved.cursor })
 })
 
-it('还开着的旧页面先请它刷新，不把新格式的菜谱发给它', async () => {
+it.each([undefined, 2])('旧页面（协议 %s）必须先刷新，避免覆盖菜谱里的组合来源', async (v) => {
   const cookie = await login()
-  const reply = await post('sync', { serverId: null, since: 0, changes: [] }, cookie)
+  const reply = await post('sync', { v, serverId: null, since: 0, changes: [newRecipe('旧版修改')] }, cookie)
   expect(reply.status).toBe(426)
   expect(await reply.json()).toMatchObject({ error: expect.stringContaining('重新打开') })
+  expect(db.prepare('select count(*) as n from records').get()!.n).toBe(0)
 })
 
 it('库里第一版的菜谱读出来就是新格式', async () => {

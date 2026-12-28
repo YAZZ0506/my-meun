@@ -9,7 +9,7 @@ import { RecipeCard } from '@/components/cards'
 import { Unfinished } from '@/components/Drafts'
 import { Sheet } from '@/components/Sheet'
 import { TagChip } from '@/components/TagPicker'
-import { ChipStrip, Empty, SearchField, useGo, useHome } from '@/components/ui'
+import { ChipStrip, Empty, SearchField, useFixedOptions, useGo, useHome } from '@/components/ui'
 import { cx } from '@/lib/cx'
 import { cooksFor, courseOf, matches, minutesOf, scoreOf } from '@/lib/kitchen'
 import { usePref } from '@/lib/prefs'
@@ -47,6 +47,7 @@ export default function Recipes() {
     return map
   }, [k.dishes])
   const used = [...counts].sort((a, b) => b[1] - a[1]).map(([t]) => t)
+  const quickTags = useFixedOptions(used.slice(0, 8), tags).filter((t) => counts.has(t))
 
   const list = useMemo(() => {
     const cooks = (r: Recipe) => cooksFor(k, r)
@@ -162,7 +163,7 @@ export default function Recipes() {
             {q.label}
           </button>
         ))}
-        {[...tags, ...used.filter((t) => !tags.includes(t)).slice(0, 8)].map((t) => (
+        {quickTags.map((t) => (
           <TagChip
             key={t}
             name={t}

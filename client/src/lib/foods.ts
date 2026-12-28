@@ -1,6 +1,9 @@
 // 食材库：名字、英文名（去美国超市照着找）、图标、常用量。
 // 写菜谱时点一下就加；买菜清单按这里的货架分组；没照片的菜靠它拼出封面。
 import type { IconKey } from '../art/icons.ts'
+import { AISLE_KEYS, type Aisle, type CustomFood } from '../../../shared/model.ts'
+
+export { AISLE_KEYS, type Aisle }
 
 export const AISLES = {
   veg: { label: '蔬菜', icon: 'leafy', units: ['个', '根', '把', '颗', '片', '克', '磅', '盒'] },
@@ -12,9 +15,7 @@ export const AISLES = {
   sauce: { label: '调料', icon: 'soy', units: ['大勺', '小勺', '克', '毫升', '杯', '片', '个', '滴'] },
   treat: { label: '甜点饮料', icon: 'cake', units: ['克', '毫升', '杯', '罐', '瓶', '包', '块'] },
   other: { label: '其他', icon: 'box', units: ['个', '包', '盒', '瓶', '卷', '袋'] },
-} as const satisfies Record<string, { label: string; icon: IconKey; units: string[] }>
-export type Aisle = keyof typeof AISLES
-export const AISLE_KEYS = Object.keys(AISLES) as Aisle[]
+} as const satisfies Record<Aisle, { label: string; icon: IconKey; units: string[] }>
 
 export interface Food {
   name: string
@@ -519,12 +520,13 @@ export function foodOf(raw: string): Food | undefined {
 /** 一句话里提到的食材 */
 export const foodsIn = (text: string) => new Set(scan(text).flatMap((hit) => hit.food ?? []))
 
-export const iconFor = (name: string): IconKey => foodOf(name)?.icon ?? 'plate'
+export const iconFor = (name: string, custom?: CustomFood): IconKey =>
+  foodOf(name)?.icon ?? (custom ? AISLES[custom.aisle].icon : 'plate')
 export const aisleOf = (name: string): Aisle => foodOf(name)?.aisle ?? 'other'
 /** 加食材时给的单位：默认用量里的单位排第一 */
-export function unitsFor(name: string): string[] {
-  const food = foodOf(name)
-  const own = food?.amount.replace(/^[\d./半几\s]+/, '').trim()
+export function unitsFor(name: string, custom?: CustomFood): string[] {
+  const food = custom ?? foodOf(name)
+  const own = food?.amount.replace(/^[\d./半几½¼¾⅓⅔\s]+/, '').trim()
   return [...new Set([...(own && !/适量|少许/.test(own) ? [own] : []), ...AISLES[food?.aisle ?? 'other'].units])]
 }
 

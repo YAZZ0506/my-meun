@@ -1,8 +1,8 @@
 import { z } from 'zod'
 import { PLATFORM_KEYS, platformFor } from './sources.ts'
 
-/** 手机和 Mac 说同一版「话」才能同步。旧版页面连上来时，请它先刷新 */
-export const PROTOCOL = 2
+/** 旧页面保存菜谱时会丢掉组合来源，沿用版本检查让它先刷新。 */
+export const PROTOCOL = 3
 
 export const PEOPLE = ['m-miao', 'm-wang'] as const
 export type Person = (typeof PEOPLE)[number]
@@ -20,6 +20,8 @@ export const PLACES = ['home', 'out', 'takeout'] as const
 export type Place = (typeof PLACES)[number]
 export const COURSES = ['meat', 'sea', 'veg', 'cold', 'soup', 'staple', 'sweet', 'drink'] as const
 export type Course = (typeof COURSES)[number]
+export const AISLE_KEYS = ['veg', 'fruit', 'meat', 'sea', 'egg', 'staple', 'sauce', 'treat', 'other'] as const
+export type Aisle = (typeof AISLE_KEYS)[number]
 
 export const MAX_PHOTO_BYTES = 12 * 1024 * 1024
 export const MAX_THUMB_BYTES = 1024 * 1024
@@ -39,7 +41,9 @@ const base = {
 const name = z.string().trim().min(1, '请填菜名').max(80, '菜名最多 80 个字')
 const photos = z.array(id)
 
-const ingredient = z.object({ name: z.string().min(1), amount: z.string(), group: z.string() })
+// 只有组合新增的行才记录来源；预先手动加的行不归任何组合所有。
+const bundleIds = z.array(z.string().min(1).max(80)).optional()
+const ingredient = z.object({ name: z.string().min(1), amount: z.string(), group: z.string(), bundleIds })
 const step = z.object({ id, text: z.string(), photos })
 /** 一种做法：同一道菜可以有「妈妈的」「小红书的」好几种 */
 const source = z
@@ -144,10 +148,25 @@ const item = z.object({
   from: z.string().max(200),
   by: person,
   done: z.boolean(),
+  bundleIds,
+})
+
+// 每个自定义食材、组合都是独立的同步记录。选入菜谱或清单时复制当时的名字和用量。
+const libraryName = z.string().trim().min(1, '请填写名称').max(80, '名称最多 80 个字')
+const portion = z.object({ name: libraryName, amount: z.string().trim().max(80, '用量最多 80 个字') })
+const customFood = portion.extend({ ...base, kind: z.literal('food'), aisle: z.enum(AISLE_KEYS) })
+const customBundle = z.object({
+  ...base,
+  kind: z.literal('bundle'),
+  name: libraryName,
+  items: z
+    .array(portion)
+    .min(1, '请至少选一种食材')
+    .refine((list) => new Set(list.map((i) => i.name)).size === list.length, '组合里有重名的食材'),
 })
 
 export const documentSchema = z
-  .discriminatedUnion('kind', [member, recipe, meal, cook, taste, plan, item])
+  .discriminatedUnion('kind', [member, recipe, meal, cook, taste, plan, item, customFood, customBundle])
   .refine(
     (doc) => new TextEncoder().encode(JSON.stringify(doc)).byteLength <= MAX_DOC_BYTES,
     '单条记录超过 256 KB，请精简文字或分成不同菜谱',
@@ -163,6 +182,8 @@ export type Cook = z.infer<typeof cook>
 export type Taste = z.infer<typeof taste>
 export type Plan = z.infer<typeof plan>
 export type Item = z.infer<typeof item>
+export type CustomFood = z.infer<typeof customFood>
+export type CustomBundle = z.infer<typeof customBundle>
 
 export const syncRequest = z.object({
   v: z.literal(PROTOCOL),

@@ -1,5 +1,5 @@
 import { IconChevronLeft, IconMinus, IconPawFilled, IconPlus, IconSearch, IconX } from '@tabler/icons-react'
-import { createContext, type ReactNode, useContext, useLayoutEffect, useRef } from 'react'
+import { createContext, type ReactNode, useContext, useLayoutEffect, useRef, useState } from 'react'
 import { useLocation } from 'wouter'
 import type { Person, Recipe } from '@shared/model'
 import { DishArt, Mascot, Scene } from '@/art/Art'
@@ -135,12 +135,26 @@ export function Segmented<T extends string>({
   )
 }
 
+/** 预设位置不动。额外选项（如从「更多」贴来的标签）追加到末尾，取消后仍能原地选回。 */
+export function useFixedOptions<T extends string | number>(presets: readonly T[], selected: readonly T[]) {
+  const [extra, setExtra] = useState<T[]>([])
+  const options = new Set([...presets, ...extra])
+  const added = selected.filter((value) => !options.has(value))
+  if (added.length) setExtra([...extra, ...added])
+  return [...options]
+}
+
 /** 一排可以左右滑的小标签。打开时先滑到选中的那个，不会藏在屏幕外面 */
 export function ChipStrip({ children, className, label }: { children: ReactNode; className?: string; label?: string }) {
   const box = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    const on = box.current?.querySelector<HTMLElement>('[aria-pressed="true"]')
-    if (box.current && on) box.current.scrollLeft = on.offsetLeft - (box.current.clientWidth - on.offsetWidth) / 2
+    const strip = box.current
+    const on = strip?.querySelector<HTMLElement>('[aria-pressed="true"]')
+    if (!strip || !on) return
+    const left = on.offsetLeft - strip.scrollLeft
+    if (left < 0 || left + on.offsetWidth > strip.clientWidth) {
+      strip.scrollLeft = on.offsetLeft - (strip.clientWidth - on.offsetWidth) / 2
+    }
   }, [])
   return (
     <div ref={box} role="group" aria-label={label} className={cx('strip relative -mx-4 gap-2 px-4 py-0.5', className)}>

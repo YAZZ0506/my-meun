@@ -561,7 +561,7 @@ export default function MealEditor({ meal: saved }: { meal?: Meal }) {
           />
         </label>
         <ChipStrip label="哪一顿">
-          {PERIODS.filter((p) => p !== '加餐' || meal.period === '加餐').map((p: Period) => (
+          {PERIODS.filter((p) => p !== '加餐' || form.before.meal?.period === '加餐').map((p: Period) => (
             <button
               type="button"
               key={p}

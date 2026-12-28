@@ -12,7 +12,7 @@ import dayjs from 'dayjs'
 import { useEffect, useMemo, useState } from 'react'
 import { useSearch } from 'wouter'
 import { inPounds, splitIngredients, sumAmounts } from '@shared/amounts'
-import type { Item, Plan } from '@shared/model'
+import type { CustomFood, Item, Plan } from '@shared/model'
 import { Icon } from '@/art/Art'
 import { type Choice, DishPicker } from '@/components/DishPicker'
 import { DrawSheet } from '@/components/DrawSheet'
@@ -23,6 +23,7 @@ import { DishCover, Empty, Face, NameArt, Segmented, useGo, useHome } from '@/co
 import { messageOf } from '@/lib/api'
 import { cx } from '@/lib/cx'
 import { AISLES, AISLE_KEYS, aisleOf, foodOf, iconFor } from '@/lib/foods'
+import { type FoodPick, pickFoods } from '@/lib/foodSelection'
 import {
   isCooked,
   mainIngredients,
@@ -309,14 +310,16 @@ interface Line {
   key: string
   name: string
   en: string
+  custom?: CustomFood
   items: Item[]
 }
-function toLines(items: Item[]): Line[] {
+function toLines(items: Item[], foodByName: Map<string, CustomFood>): Line[] {
   const lines = new Map<string, Line>()
   for (const item of items) {
-    const food = foodOf(item.name)
+    const custom = foodByName.get(item.name)
+    const food = custom ? undefined : foodOf(item.name)
     const key = food?.name ?? item.name
-    const line = lines.get(key) ?? { key, name: item.name, en: food?.en ?? '', items: [] }
+    const line = lines.get(key) ?? { key, name: item.name, en: food?.en ?? '', custom, items: [] }
     if (line.items.some((i) => i.name !== item.name)) line.name = key
     line.items.push(item)
     lines.set(key, line)
@@ -348,7 +351,7 @@ function LineRow({ line, onEdit }: { line: Line; onEdit: () => void }) {
         >
           {done && <IconCheck size={15} stroke={3} />}
         </span>
-        <Icon name={iconFor(line.name)} size={32} className={done ? 'opacity-40' : undefined} />
+        <Icon name={iconFor(line.name, line.custom)} size={32} className={done ? 'opacity-40' : undefined} />
         <span className={cx('min-w-0 flex-1', done && 'text-mute')}>
           <span className={cx('text-[16px]', done && 'line-through')}>{line.name}</span>
           <span className="ml-1.5 text-[12px] text-mute">{line.en}</span>
@@ -389,7 +392,9 @@ function LineSheet({ line, onClose }: { line: Line; onClose: () => void }) {
                 className="field min-w-0 flex-[3]"
                 value={item.name}
                 aria-label="名字"
-                onChange={(e) => setRows(rows.map((r, n) => (n === i ? { ...r, name: e.target.value } : r)))}
+                onChange={(e) =>
+                  setRows(rows.map((r, n) => (n === i ? { ...r, name: e.target.value, bundleIds: undefined } : r)))
+                }
               />
               <input
                 className="field num min-w-0 flex-[2]"
@@ -420,15 +425,24 @@ function LineSheet({ line, onClose }: { line: Line; onClose: () => void }) {
   )
 }
 
-function Shopping() {
+function Shopping({ lines }: { lines: Line[] }) {
   const { k, me } = useHome()
   const [text, setText] = useState('')
   const [picking, setPicking] = useState(false)
   const [editing, setEditing] = useState<Line>()
   const [showDone, setShowDone] = useState(false)
-  const lines = useMemo(() => toLines(k.items), [k.items])
   const left = lines.filter((l) => !l.items.every((i) => i.done))
   const done = lines.filter((l) => l.items.every((i) => i.done))
+  const taken = k.items.filter((i) => !i.done)
+
+  const pick = (option: FoodPick) => {
+    const next = pickFoods(taken, option, (i) => ({ ...newItem(i.name, i.amount, me), bundleIds: i.bundleIds }))
+    const previous = new Set(taken)
+    const kept = new Set(next.map((i) => i.id))
+    const changed = next.filter((i) => !previous.has(i))
+    const removed = taken.filter((i) => !kept.has(i.id)).map((i) => ({ ...i, deleted: 1 as const }))
+    if (changed.length || removed.length) void attempt(() => save([...changed, ...removed]))
+  }
 
   const add = (list: { name: string; amount: string }[]) => {
     const first = Date.now()
@@ -493,7 +507,7 @@ function Shopping() {
           {!left.length && <p className="pt-8 pb-3 text-center text-[16px] font-semibold">都买齐了，回家做饭！</p>}
           <div className="md:columns-2 md:gap-4">
             {AISLE_KEYS.map((aisle) => {
-              const list = left.filter((l) => aisleOf(l.name) === aisle)
+              const list = left.filter((l) => (l.custom?.aisle ?? aisleOf(l.name)) === aisle)
               if (!list.length) return null
               return (
                 <section key={aisle} className="mt-4 break-inside-avoid">
@@ -543,19 +557,7 @@ function Shopping() {
           )}
         </>
       )}
-      {picking && (
-        <FoodPicker
-          title="挑要买的"
-          taken={k.items.filter((i) => !i.done).map((i) => i.name)}
-          onAdd={add}
-          onRemove={(name) =>
-            void attempt(() =>
-              save(k.items.filter((i) => i.name === name && !i.done).map((i) => ({ ...i, deleted: 1 }))),
-            )
-          }
-          onClose={() => setPicking(false)}
-        />
-      )}
+      {picking && <FoodPicker title="挑要买的" taken={taken} onPick={pick} onClose={() => setPicking(false)} />}
       {editing && <LineSheet line={editing} onClose={() => setEditing(undefined)} />}
     </div>
   )
@@ -573,7 +575,8 @@ export default function Menu() {
     // 只在别的页面指定了要看哪一栏时切一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wanted])
-  const left = toLines(k.items).filter((l) => !l.items.every((i) => i.done)).length
+  const lines = useMemo(() => toLines(k.items, k.foodByName), [k.items, k.foodByName])
+  const left = lines.filter((l) => !l.items.every((i) => i.done)).length
   return (
     <div className="pb-4 md:mx-auto md:max-w-[640px]">
       <header className="safe-top pb-3">
@@ -599,7 +602,7 @@ export default function Menu() {
           ]}
         />
       </header>
-      {tab === 'menu' ? <MenuBoard onShop={() => setTab('shop')} /> : <Shopping />}
+      {tab === 'menu' ? <MenuBoard onShop={() => setTab('shop')} /> : <Shopping lines={lines} />}
     </div>
   )
 }

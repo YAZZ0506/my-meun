@@ -5,7 +5,7 @@ import { Icon } from '@/art/Art'
 import { parseTags } from '@/lib/kitchen'
 import { iconForTag, TAG_GROUPS } from '@/lib/presets'
 import { Sheet } from './Sheet'
-import { useHome } from './ui'
+import { useFixedOptions, useHome } from './ui'
 
 export function TagChip({ name, on, onClick }: { name: string; on: boolean; onClick: () => void }) {
   const icon = iconForTag(name)
@@ -30,7 +30,10 @@ export function TagPicker({
   const [text, setText] = useState('')
   const preset = new Set(TAG_GROUPS.flatMap((g) => g.tags.map((t) => t.name)))
   // 自己起过的标签，别的菜也能接着用
-  const own = [...new Set([...tags, ...k.dishes.flatMap((r) => r.tags)])].filter((t) => !preset.has(t))
+  const own = useFixedOptions(
+    k.dishes.flatMap((r) => r.tags),
+    tags,
+  ).filter((t) => !preset.has(t))
   const toggle = (name: string) => onChange(tags.includes(name) ? tags.filter((t) => t !== name) : [...tags, name])
   const add = () => {
     const next = parseTags(text).map((t) => t.slice(0, 24))

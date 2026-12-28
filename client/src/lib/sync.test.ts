@@ -1,10 +1,11 @@
 import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { BATCH_SIZE, PEOPLE, type Push, type Recipe } from '@shared/model'
+import { BATCH_SIZE, type CustomBundle, type CustomFood, PEOPLE, type Push, type Recipe } from '@shared/model'
 import { openDb, sync } from '../../../server/store'
 import { KitchenDB, saveLocal, type Photo } from './db'
-import { indexKitchen, newCook, newId, newMeal, newRecipe, newTaste } from './kitchen'
+import { pickFoods } from './foodSelection'
+import { fresh, indexKitchen, newCook, newId, newItem, newMeal, newRecipe, newTaste } from './kitchen'
 import { syncData } from './sync'
 
 let a: KitchenDB
@@ -127,6 +128,39 @@ it('两个人在饭桌上同时打分，谁的都不会丢', async () => {
     const tastes = indexKitchen(await phone.docs.toArray()).tastes.get(cook.id)!
     expect(Object.fromEntries(tastes.map((x) => [x.person, x.score]))).toEqual({ [PEOPLE[0]]: 5, [PEOPLE[1]]: 3 })
   }
+})
+
+it('自定义食材和组合在两端独立同步；撤销依据随菜谱与买菜行同步，改库不改历史', async () => {
+  const t = transport()
+  const food: CustomFood = { ...fresh(), kind: 'food', name: '柚子酱', amount: '1 小勺', aisle: 'sauce' }
+  const bundle: CustomBundle = {
+    ...fresh(),
+    kind: 'bundle',
+    name: '柚香酱汁',
+    items: [{ name: food.name, amount: '2 大勺' }],
+  }
+  const dish = newRecipe('柚香鸡翅')
+  dish.sources[0].ingredients = pickFoods(dish.sources[0].ingredients, bundle, (i) => ({ ...i, group: '' }))
+  const buy = { ...newItem(food.name, '2 大勺', 'm-miao'), bundleIds: [bundle.id] }
+  await saveLocal(a, [food, bundle, dish, buy])
+  await syncData(a, t)
+  await syncData(b, t)
+  const other = indexKitchen(await b.docs.toArray())
+  expect(other.foodByName.get('柚子酱')?.amount).toBe('1 小勺')
+  expect(other.items[0].bundleIds).toEqual([bundle.id])
+  const ingredients = other.dishes[0].sources[0].ingredients
+  expect(pickFoods(ingredients, other.customBundles[0], (i) => ({ ...i, group: '' }))).toEqual([])
+  await saveLocal(b, [
+    { ...other.customFoods[0], name: '手作柚子酱' },
+    { ...other.customBundles[0], deleted: 1 },
+  ])
+  await syncData(b, t)
+  await syncData(a, t)
+  const mine = indexKitchen(await a.docs.toArray())
+  expect(mine.foodByName.has('手作柚子酱')).toBe(true)
+  expect(mine.customBundles).toEqual([])
+  expect(mine.dishes[0].sources[0].ingredients[0]).toMatchObject({ name: '柚子酱', amount: '2 大勺' })
+  expect(mine.items[0].name).toBe('柚子酱')
 })
 
 it('手机里和 Mac 上的第一版菜谱，各自升级后内容一致，没传的改动照常传上去', async () => {

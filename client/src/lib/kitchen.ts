@@ -4,6 +4,8 @@ import {
   DEFAULT_NAMES,
   PEOPLE,
   type Cook,
+  type CustomBundle,
+  type CustomFood,
   type Ingredient,
   type Item,
   type KitchenDoc,
@@ -167,6 +169,8 @@ export function indexKitchen(rows: KitchenDoc[]) {
   const tastes = new Map<string, Taste[]>()
   const plans: Plan[] = []
   const items: Item[] = []
+  const customFoods: CustomFood[] = []
+  const customBundles: CustomBundle[] = []
   for (const row of rows) {
     if (row.deleted) continue
     switch (row.kind) {
@@ -192,6 +196,12 @@ export function indexKitchen(rows: KitchenDoc[]) {
       case 'item':
         items.push(row)
         break
+      case 'food':
+        customFoods.push(row)
+        break
+      case 'bundle':
+        customBundles.push(row)
+        break
     }
   }
   cooks.sort((a, b) => b.at.localeCompare(a.at) || b.createdAt - a.createdAt)
@@ -205,7 +215,25 @@ export function indexKitchen(rows: KitchenDoc[]) {
   const diary = [...meals.values()].sort((a, b) => b.at.localeCompare(a.at) || b.createdAt - a.createdAt)
   plans.sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt)
   items.sort((a, b) => a.createdAt - b.createdAt)
-  return { names, avatars, recipes, meals, byMeal, byRecipe, tastes, dishes, diary, plans, items }
+  customFoods.sort((a, b) => a.createdAt - b.createdAt)
+  customBundles.sort((a, b) => a.createdAt - b.createdAt)
+  const foodByName = new Map(customFoods.map((food) => [food.name, food]))
+  return {
+    names,
+    avatars,
+    recipes,
+    meals,
+    byMeal,
+    byRecipe,
+    tastes,
+    dishes,
+    diary,
+    plans,
+    items,
+    customFoods,
+    customBundles,
+    foodByName,
+  }
 }
 
 export type Kitchen = ReturnType<typeof indexKitchen>

@@ -5,6 +5,7 @@ import {
   IconArrowUp,
   IconCamera,
   IconClipboardText,
+  IconCornerDownLeft,
   IconLink,
   IconPhotoPlus,
   IconPlus,
@@ -29,13 +30,24 @@ import { Photo, PhotoInput } from '@/components/photos'
 import { Confirm, Sheet } from '@/components/Sheet'
 import { TagChip, TagPicker } from '@/components/TagPicker'
 import { celebrate, showToast } from '@/components/Toast'
-import { ChipStrip, NameArt, PageHeader, SectionTitle, Stepper, useBack, useGo, useHome } from '@/components/ui'
+import {
+  ChipStrip,
+  NameArt,
+  PageHeader,
+  SectionTitle,
+  Stepper,
+  useBack,
+  useFixedOptions,
+  useGo,
+  useHome,
+} from '@/components/ui'
 import { messageOf } from '@/lib/api'
 import { timersIn } from '@/lib/cooktext'
 import { cx } from '@/lib/cx'
 import type { Photo as PhotoData } from '@/lib/db'
 import { type DraftState, useDraft } from '@/lib/draft'
 import { iconFor } from '@/lib/foods'
+import { pickFoods } from '@/lib/foodSelection'
 import { courseOf, isBlank, newRecipe, newSource, newStep, sourceTab } from '@/lib/kitchen'
 import { COURSES, courseInfo, SCENES, STEP_PHRASES, TAG_GROUPS } from '@/lib/presets'
 import { save } from '@/lib/sync'
@@ -47,7 +59,23 @@ export interface RecipeForm {
 }
 
 const MINUTES = [10, 15, 20, 30, 45, 60, 90, 120]
+const QUICK_TAGS = SCENES.slice(0, 9).map((s) => s.name)
 const PRESET_TAGS = new Set(TAG_GROUPS.flatMap((g) => g.tags.map((t) => t.name)))
+
+function MinutesPicker({ value, onPick }: { value: number; onPick: (minutes: number) => void }) {
+  const minutes = useFixedOptions(MINUTES, value ? [value] : [])
+  return (
+    <ChipStrip label="总时长">
+      {minutes
+        .sort((a, b) => a - b)
+        .map((m) => (
+          <button type="button" key={m} className="num chip" aria-pressed={value === m} onClick={() => onPick(m)}>
+            {m < 60 ? `${m} 分钟` : `${m / 60} 小时`}
+          </button>
+        ))}
+    </ChipStrip>
+  )
+}
 
 // —— 食材 ——
 function IngredientEditor({
@@ -57,6 +85,7 @@ function IngredientEditor({
   items: Ingredient[]
   onChange: (next: (items: Ingredient[]) => Ingredient[]) => void
 }) {
+  const { k } = useHome()
   const [picking, setPicking] = useState(false)
   const [editing, setEditing] = useState<number>()
   const [text, setText] = useState('')
@@ -86,12 +115,12 @@ function IngredientEditor({
               const index = items.indexOf(item)
               return (
                 <li key={index} className="flex items-center gap-2 pl-2.5">
-                  <Icon name={iconFor(item.name)} size={30} />
+                  <Icon name={iconFor(item.name, k.foodByName.get(item.name))} size={30} />
                   <input
                     className="bare h-11 flex-1 text-[15px]"
                     value={item.name}
                     aria-label="食材名字"
-                    onChange={(e) => patch(index, { name: e.target.value })}
+                    onChange={(e) => patch(index, { name: e.target.value, bundleIds: undefined })}
                     onBlur={() => !item.name.trim() && remove(index)}
                   />
                   <button
@@ -147,9 +176,8 @@ function IngredientEditor({
       </div>
       {picking && (
         <FoodPicker
-          taken={items.map((i) => i.name)}
-          onAdd={add}
-          onRemove={(name) => onChange((old) => old.filter((i) => i.name !== name))}
+          taken={items}
+          onPick={(option) => onChange((old) => pickFoods(old, option, (i) => ({ ...i, group: '' })))}
           onClose={() => setPicking(false)}
         />
       )}
@@ -184,6 +212,13 @@ function StepEditor({
 }) {
   const focus = useRef<string>(undefined)
   const list = useRef<HTMLOListElement>(null)
+  const [breakTarget, setBreakTarget] = useState<HTMLTextAreaElement>()
+  const hold = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout> }>(undefined)
+  const cancelHold = () => {
+    clearTimeout(hold.current?.timer)
+    hold.current = undefined
+  }
+  useEffect(() => cancelHold, [])
   useEffect(() => {
     if (!focus.current) return
     const el = list.current?.querySelector<HTMLTextAreaElement>(`[data-step="${focus.current}"]`)
@@ -192,6 +227,15 @@ function StepEditor({
   })
   const patch = (id: string, change: (step: Step) => Step) =>
     onChange((old) => old.map((s) => (s.id === id ? change(s) : s)))
+  const lineBreak = (id: string, field: HTMLTextAreaElement) => {
+    // 手机上长按可能顺带选中一个词，在选区末尾插入，不吞掉原文。
+    const at = field.selectionEnd
+    field.focus({ preventScroll: true })
+    field.setRangeText('\n', at, at, 'end')
+    const text = field.value
+    patch(id, (s) => ({ ...s, text }))
+    setBreakTarget(undefined)
+  }
   const insert = (after: string | null, added: Step[], focusLast = true) => {
     if (focusLast) focus.current = added.at(-1)?.id
     onChange((old) => {
@@ -218,7 +262,13 @@ function StepEditor({
         {steps.map((step, i) => {
           const timers = timersIn(step.text)
           return (
-            <li key={step.id} className="card px-3 pt-3 pb-2">
+            <li
+              key={step.id}
+              className="card px-3 pt-3 pb-2"
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget)) setBreakTarget(undefined)
+              }}
+            >
               <div className="flex items-start gap-2.5">
                 <span className="num mt-0.5 flex h-7 min-w-7 shrink-0 items-center justify-center rounded-full border-[1.5px] border-ink bg-tomato px-1 text-[15px] font-semibold">
                   {i + 1}
@@ -230,6 +280,23 @@ function StepEditor({
                   aria-label={`第 ${i + 1} 步`}
                   placeholder={i ? '接下来…' : '番茄切块，鸡蛋打散'}
                   enterKeyHint="next"
+                  onPointerDown={(e) => {
+                    cancelHold()
+                    if (!e.isPrimary || e.button !== 0) return
+                    const field = e.currentTarget
+                    hold.current = {
+                      x: e.clientX,
+                      y: e.clientY,
+                      timer: setTimeout(() => setBreakTarget(field), 450),
+                    }
+                  }}
+                  onPointerMove={(e) => {
+                    const start = hold.current
+                    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) cancelHold()
+                  }}
+                  onPointerUp={cancelHold}
+                  onPointerCancel={cancelHold}
+                  onPointerLeave={cancelHold}
                   onChange={(e) => patch(step.id, (s) => ({ ...s, text: e.target.value }))}
                   onPaste={(e) => {
                     const parts = splitSteps(e.clipboardData.getData('text'))
@@ -282,6 +349,17 @@ function StepEditor({
                     <IconCamera size={19} />
                     加图
                   </PhotoInput>
+                )}
+                {breakTarget?.dataset.step === step.id && (
+                  <button
+                    type="button"
+                    className="flex h-9 shrink-0 items-center gap-1 rounded-xl bg-butter-soft px-2 text-[14px] font-medium"
+                    onPointerDown={(e) => e.preventDefault()}
+                    onClick={() => lineBreak(step.id, breakTarget)}
+                  >
+                    <IconCornerDownLeft size={17} />
+                    换行
+                  </button>
                 )}
                 {timers.length > 0 && (
                   <span className="ml-1 flex min-w-0 items-center gap-1 truncate text-[12px] text-mute">
@@ -521,16 +599,13 @@ export default function RecipeEditor({ recipe: saved }: { recipe?: Recipe }) {
     if (shared.split('\n').length > 3) setImporting({ text: shared })
   }, [shared])
 
+  const quickTags = useFixedOptions(QUICK_TAGS, draft.ready ? form.recipe.tags : [])
   if (!draft.ready) return null
   const { recipe } = form
   const source = recipe.sources.find((s) => s.id === form.current) ?? recipe.sources[0]
   const guess = courseOf({ ...recipe, course: '' })
   const course = courseInfo(recipe.course || guess)
   const starting = !saved && recipe.sources.length === 1 && isBlank({ ...source, url: '' })
-  const quickTags = [...recipe.tags, ...SCENES.map((s) => s.name).filter((t) => !recipe.tags.includes(t))].slice(
-    0,
-    Math.max(9, recipe.tags.length),
-  )
 
   const setRecipe = (patch: Partial<Recipe>) => change((f) => ({ ...f, recipe: { ...f.recipe, ...patch } }))
   const setSource = (patch: (source: Source) => Partial<Source>) =>
@@ -807,21 +882,11 @@ export default function RecipeEditor({ recipe: saved }: { recipe?: Recipe }) {
 
       <section className="mt-6">
         <SectionTitle>大概多久</SectionTitle>
-        <ChipStrip label="总时长">
-          {[...new Set([...MINUTES, ...(source.minutes ? [source.minutes] : [])])]
-            .sort((a, b) => a - b)
-            .map((m) => (
-              <button
-                type="button"
-                key={m}
-                className="num chip"
-                aria-pressed={source.minutes === m}
-                onClick={() => setSource((s) => ({ minutes: s.minutes === m ? 0 : m }))}
-              >
-                {m < 60 ? `${m} 分钟` : `${m / 60} 小时`}
-              </button>
-            ))}
-        </ChipStrip>
+        <MinutesPicker
+          key={source.id}
+          value={source.minutes}
+          onPick={(m) => setSource((s) => ({ minutes: s.minutes === m ? 0 : m }))}
+        />
       </section>
 
       <section className="mt-6">
