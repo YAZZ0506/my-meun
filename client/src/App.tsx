@@ -17,9 +17,11 @@ import { TAB_PATHS, TabBar } from './components/TabBar'
 import { TimerDock } from './components/TimerDock'
 import { pinToast, Toaster } from './components/Toast'
 import { HomeContext, Missing, useHome } from './components/ui'
+import { messageOf } from './lib/api'
 import { cx } from './lib/cx'
 import { db } from './lib/db'
 import { indexKitchen, today } from './lib/kitchen'
+import { setOffline } from './lib/offline'
 import { useMe } from './lib/prefs'
 import { useSync } from './lib/sync'
 import CookMode from './pages/CookMode'
@@ -195,7 +197,9 @@ function UpdatePrompt() {
     needRefresh: [needRefresh],
     updateServiceWorker,
   } = useRegisterSW({
+    onRegisterError: (error) => setOffline('failed', messageOf(error)),
     onRegisteredSW(_url, registration) {
+      void navigator.serviceWorker.ready.then(() => setOffline('ready'))
       let checkedAt = Date.now()
       document.addEventListener('visibilitychange', () => {
         if (!registration || document.visibilityState !== 'visible' || Date.now() - checkedAt < UPDATE_CHECK_MS) return

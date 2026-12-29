@@ -5,6 +5,7 @@ import {
   IconCloudCheck,
   IconCloudOff,
   IconDatabase,
+  IconDoorExit,
   IconInfoCircle,
   IconPhotoPlus,
   IconRefresh,
@@ -24,6 +25,7 @@ import { messageOf } from '@/lib/api'
 import { cx } from '@/lib/cx'
 import { db } from '@/lib/db'
 import { fresh, PLACE_INFO, scoreOf } from '@/lib/kitchen'
+import { useOffline } from '@/lib/offline'
 import { setMe, usePref } from '@/lib/prefs'
 import { backupNow, save, syncNow, useSync } from '@/lib/sync'
 
@@ -360,6 +362,7 @@ function Settings() {
   const { k, me } = useHome()
   const go = useGo()
   const { phase, message, lastBackupAt } = useSync()
+  const offline = useOffline()
   const point = useLiveQuery(() => db.info.get('sync'))
   const pending = useLiveQuery(
     async () =>
@@ -382,6 +385,10 @@ function Settings() {
     locked: '要重新输口令',
     error: message || '同步出了问题',
   }[phase]
+  const away =
+    offline.state === 'insecure'
+      ? '这个图标是 http 地址，手机不会存下离线的页面，出门后点开就是一片白。给 Mac 上的厨房配好 https，再用新地址重新添加到主屏幕。换之前先看上面：同步过、没有待传的，才不会落下东西。'
+      : offline.state === 'failed' && `离线的页面没有存成（${offline.reason}）。在家重新打开一次试试。`
   const backup = async () => {
     setBusy(true)
     try {
@@ -444,7 +451,17 @@ function Settings() {
             disabled={busy || !online}
             onClick={() => void backup()}
           />
+          <div className="flex items-center gap-3 px-4 py-3 text-[15px]">
+            <span className="flex w-8 justify-center">
+              <IconDoorExit size={21} />
+            </span>
+            <span className="flex-1">在外面打开</span>
+            <span className={cx('text-[13px]', away ? 'text-tomato-deep' : 'text-mute')}>
+              {{ ready: '可以', saving: '还在准备', insecure: '打不开', failed: '打不开' }[offline.state]}
+            </span>
+          </div>
         </div>
+        {away && <p className="mt-2 px-1 text-[13px] leading-relaxed text-tomato-deep">{away}</p>}
         <p className="mt-2 px-1 text-[13px] leading-relaxed text-mute">
           写的东西先存在手机里，回家连上 Wi-Fi 会自动传到 Mac，另一部手机也就看到了。Mac 每天自动备份。
         </p>

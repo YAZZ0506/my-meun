@@ -61,7 +61,7 @@ async function kitchen(browser, name, run) {
   const problems = []
   let shot = 0
 
-  async function open(who, options = PHONE, extra = {}) {
+  async function open(who, options = PHONE, extra = {}, address = url) {
     const context = await browser.newContext({ ...options, serviceWorkers: 'block', ...extra })
     contexts.push(context)
     const page = await context.newPage()
@@ -74,7 +74,7 @@ async function kitchen(browser, name, run) {
         !/Failed to load resource|ERR_INTERNET_DISCONNECTED/.test(m.text()) &&
         problems.push(m.text()),
     )
-    await page.goto(url)
+    await page.goto(address)
     await field(page, '家庭口令').fill(cfg.accessCode)
     await button(page, '进厨房').click()
     await button(page, `我是${who}`).click()
@@ -487,10 +487,22 @@ const SCENES = {
     await seen(text(phone, '买好了 1 样'))
   },
 
+  /** http 地址存不下离线的页面，出门就是一片白：在家时就要说清楚 */
+  async 普通地址({ open, check, url }) {
+    const phone = await open('喵喵', PHONE, {}, url.replace('127.0.0.1', 'kitchen.test'))
+    await tab(phone, '我们').click()
+    await seen(text(phone, '打不开', true))
+    await text(phone, '这个图标是 http 地址').scrollIntoViewIfNeeded()
+    await check(phone, '在外面打不开')
+  },
+
   /** 出门没网照样记；写到一半页面被清掉能接着写；装到桌面后离线也打得开 */
   async 离线({ open, sync, check, url }) {
     const [phone, other] = await Promise.all([open('喵喵', PHONE, { serviceWorkers: 'allow' }), open('汪汪')])
     await phone.evaluate(() => navigator.serviceWorker.ready.then(() => new Promise((r) => setTimeout(r, 600))))
+    await tab(phone, '我们').click()
+    await seen(text(phone, '可以', true))
+    await tab(phone, '餐桌').click()
     await phone.context().setOffline(true)
     await button(phone, '记一顿或存菜谱').click()
     await phone.getByLabel('拍照或选照片，记一顿饭').setInputFiles(await picture('#4c7a2c', '2026:12:01 19:20:00'))
@@ -536,7 +548,9 @@ const SCENES = {
 await mkdir(review, { recursive: true })
 const wanted = process.argv.slice(2)
 const names = Object.keys(SCENES).filter((n) => !wanted.length || wanted.some((w) => n.includes(w)))
-const browser = await chromium.launch({ channel: 'chrome', headless: true })
+// 127.0.0.1 在浏览器眼里算安全地址；要测普通的 http 地址得换个名字
+const args = ['--host-resolver-rules=MAP kitchen.test 127.0.0.1']
+const browser = await chromium.launch({ channel: 'chrome', headless: true, args })
 const started = Date.now()
 const results = await Promise.allSettled(names.map((name) => kitchen(browser, name, SCENES[name])))
 await browser.close()

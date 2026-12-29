@@ -71,6 +71,12 @@ async function status(cfg) {
           ? `${execFileSync('scutil', ['--get', 'LocalHostName'], { encoding: 'utf8' }).trim()}.local`
           : host
       console.log(`喵汪厨房运行中：${cfg.tls ? 'https' : 'http'}://${name}:${cfg.port}/`)
+      // 前面有反向代理时，HTTPS 由它负责
+      if (!cfg.tls && !cfg.trustProxy) {
+        console.log(
+          '注意：现在是 http，手机离开家里的 Wi-Fi 就打不开厨房。换成 https 的步骤见 README「在外面也能打开」。',
+        )
+      }
       return
     }
     await delay(350)
