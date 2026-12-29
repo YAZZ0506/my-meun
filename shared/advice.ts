@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { PEOPLE } from './model.ts'
 
+export const CURSOR_TIMEOUT_MS = 180_000
+
 // 一次分析的文本，不是可同步的菜谱。没有记录编号、来源链接、照片或组合来源。
 const text = z.string().trim().min(1)
 const name = text.max(80)

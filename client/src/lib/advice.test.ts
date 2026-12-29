@@ -1,6 +1,7 @@
-import { expect, it } from 'vitest'
-import { adviceRequest, type Change, type Timeline } from '@shared/advice'
+import { expect, it, vi } from 'vitest'
+import { adviceRequest, type Change, CURSOR_TIMEOUT_MS, type Timeline } from '@shared/advice'
 import { documentSchema } from '@shared/model'
+import { api } from './api'
 import { fridgeMatches, ideaRecipe, pantry } from './fridge'
 import {
   indexKitchen,
@@ -15,6 +16,31 @@ import {
 } from './kitchen'
 import { describeChange, feedbackFor, methodText, revisedRecipe } from './review'
 import { kitchenTime, schedule } from './timeline'
+
+it('截图和所有厨房 AI 请求给 CLI 留出 180 秒，手机多等 15 秒，不改变备份超时', async () => {
+  expect(CURSOR_TIMEOUT_MS).toBe(180_000)
+  const timeout = vi.spyOn(AbortSignal, 'timeout')
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}))
+  try {
+    const method = methodText(newSource())
+    await api.recognize(new Blob())
+    await api.review({ task: 'check', name: '蒸蛋', method })
+    await api.review({
+      task: 'taste',
+      name: '蒸蛋',
+      method,
+      history: [{ method, extra: '', nextTime: '少加盐', tastes: [] }],
+    })
+    await api.timeline([{ name: '蒸蛋', method }])
+    await api.fridge(new Blob())
+    await api.ideas(['鸡蛋'])
+    await api.backup()
+    expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([195_000, 195_000, 195_000, 195_000, 195_000, 195_000, 60_000])
+  } finally {
+    fetch.mockRestore()
+    timeout.mockRestore()
+  }
+})
 
 it('口味分析只取这一版的单菜反馈和当时的做法，排除整餐、其他版本和已删除的记录', () => {
   const recipe = newRecipe('炒蛋')

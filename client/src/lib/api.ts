@@ -1,4 +1,11 @@
-import type { AdviceRequest, Ideas, Review, ReviewRequest, Timeline } from '@shared/advice'
+import {
+  CURSOR_TIMEOUT_MS,
+  type AdviceRequest,
+  type Ideas,
+  type Review,
+  type ReviewRequest,
+  type Timeline,
+} from '@shared/advice'
 import type { Pull, Push } from '@shared/model'
 import type { RecipeScan } from '@shared/scan'
 import type { Photo } from './db'
@@ -34,17 +41,21 @@ async function json<T>(path: string, body?: BodyInit, timeout?: number): Promise
   return data
 }
 
+// 在 CLI 超时之外给上传和回包多留 15 秒。
+const AI_TIMEOUT = CURSOR_TIMEOUT_MS + 15_000
+
 export const api = {
   status: () => json<{ unlocked: boolean; lastBackupAt: number }>('status', undefined, 4000),
   unlock: (code: string) => json('unlock', JSON.stringify({ code })),
   sync: (input: Push) => json<Pull>('sync', JSON.stringify(input)),
   backup: () => json<{ at: number }>('backup', '{}', 60_000),
-  recognize: (image: Blob) => json<RecipeScan>('ocr', image, 75_000),
-  review: (input: ReviewRequest) => json<Review & { model: string }>('ai', JSON.stringify(input), 75_000),
+  recognize: (image: Blob) => json<RecipeScan>('ocr', image, AI_TIMEOUT),
+  review: (input: ReviewRequest) => json<Review & { model: string }>('ai', JSON.stringify(input), AI_TIMEOUT),
   timeline: (dishes: Extract<AdviceRequest, { task: 'timeline' }>['dishes']) =>
-    json<Timeline & { model: string }>('ai', JSON.stringify({ task: 'timeline', dishes }), 75_000),
-  fridge: (image: Blob) => json<{ foods: string[]; model: string }>('ai/fridge', image, 75_000),
-  ideas: (foods: string[]) => json<Ideas & { model: string }>('ai', JSON.stringify({ task: 'ideas', foods }), 75_000),
+    json<Timeline & { model: string }>('ai', JSON.stringify({ task: 'timeline', dishes }), AI_TIMEOUT),
+  fridge: (image: Blob) => json<{ foods: string[]; model: string }>('ai/fridge', image, AI_TIMEOUT),
+  ideas: (foods: string[]) =>
+    json<Ideas & { model: string }>('ai', JSON.stringify({ task: 'ideas', foods }), AI_TIMEOUT),
   async upload(photo: Photo) {
     const body = new FormData()
     body.set('full', photo.full!, `${photo.id}.jpg`)

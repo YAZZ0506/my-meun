@@ -33,7 +33,8 @@ const text = (p, value, exact = false) => p.getByText(value, { exact }).filter({
 const seen = (locator) => locator.waitFor({ state: 'visible' })
 const tab = (p, name) => p.getByRole('navigation').getByRole('button', { name, exact: true })
 
-function scanReply(text, ingredients, steps, model = 'grok-4.7-xhigh-fast') {
+const AI_MODEL = 'cursor-grok-4.6-medium-fast'
+function scanReply(text, ingredients, steps, model = AI_MODEL) {
   const result = JSON.stringify({
     text,
     title: '',
@@ -457,7 +458,7 @@ const SCENES = {
     await button(phone, '存第一道菜').click()
     await field(phone, '菜名').fill('炒花菜')
     await phone.getByLabel('选截图来识字').setInputFiles(await picture('#a9bb41'))
-    await seen(text(phone, 'grok-4.7-xhigh-fast', true))
+    await seen(text(phone, AI_MODEL, true))
     await seen(text(phone, '食材 10 样', true))
     await seen(text(phone, '步骤 4 步', true))
     assert.equal(await text(phone, '小红书号').count(), 0)
@@ -530,7 +531,7 @@ const SCENES = {
       if (inputs.length === 1) return route.fulfill({ status: 503, json: { error: '厨房 AI 功能不可用' } })
       return route.fulfill({
         json: {
-          model: 'Gemini Neon',
+          model: AI_MODEL,
           summary: '有一处用量需要核对，还漏写了一样食材。',
           suggestions: [
             { kind: '待核对', reason: '两人份写了 30 克盐，请核对原图的小数点。', change: null },
@@ -553,7 +554,7 @@ const SCENES = {
     await press('开始体检')
     await seen(text(phone, '厨房 AI 功能不可用'))
     await press('开始体检')
-    await seen(text(phone, 'Gemini Neon'))
+    await seen(text(phone, AI_MODEL))
     assert.deepEqual(Object.keys(inputs[1]).sort(), ['method', 'name', 'task'])
     assert.equal(inputs[1].task, 'check')
     assert.equal(await phone.getByRole('checkbox').count(), 2)
@@ -598,7 +599,7 @@ const SCENES = {
     await phone.route('**/api/ai', (route) =>
       route.fulfill({
         json: {
-          model: 'grok-4.7-xhigh-fast',
+          model: AI_MODEL,
           summary: '考虑备菜时间',
           suggestions: [{ kind: '建议', reason: '加上备菜时间', change: { field: 'minutes', value: 15 } }],
         },
@@ -633,7 +634,7 @@ const SCENES = {
       inputs.push(route.request().postDataJSON())
       return route.fulfill({
         json: {
-          model: 'Gemini Neon',
+          model: AI_MODEL,
           summary: 'm-wang 上次觉得偏甜。还没有 m-miao 对这一版的反馈。',
           suggestions: [
             {
@@ -694,7 +695,7 @@ const SCENES = {
       inputs.push(route.request().postDataJSON())
       return route.fulfill({
         json: {
-          model: 'auto',
+          model: AI_MODEL,
           dishes: [
             { dish: 1, stages: [{ action: '炒番茄，放入鸡蛋翻匀', minutes: 10, tool: '炒锅', active: true }] },
             {
@@ -752,13 +753,13 @@ const SCENES = {
     await phone.route('**/api/ai/fridge', (route) => {
       photos++
       assert.equal(route.request().headers()['content-type'], 'image/jpeg')
-      return route.fulfill({ json: { model: 'Gemini Neon', foods: ['西红柿', '鸡蛋', '茄子'] } })
+      return route.fulfill({ json: { model: AI_MODEL, foods: ['西红柿', '鸡蛋', '茄子'] } })
     })
     await phone.route('**/api/ai', (route) => {
       inputs.push(route.request().postDataJSON())
       return route.fulfill({
         json: {
-          model: 'Gemini Neon',
+          model: AI_MODEL,
           ideas: [
             {
               name: '葱花蒸蛋',
@@ -779,7 +780,7 @@ const SCENES = {
     await seen(button(phone, '识别照片'))
     assert.equal(photos, 0)
     await press('识别照片')
-    await seen(text(phone, 'Gemini Neon', true))
+    await seen(text(phone, AI_MODEL, true))
     assert.equal(photos, 1)
     assert.equal(await field(phone, '手头的食材').inputValue(), '番茄、鸡蛋、茄子')
     await check(phone, '确认识别的食材')

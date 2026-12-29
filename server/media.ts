@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { CURSOR_TIMEOUT_MS } from '../shared/advice.ts'
 import { readScan } from '../shared/scan.ts'
 import type { Config } from './config.ts'
 
@@ -70,7 +71,7 @@ export async function askCursor(
         cwd: dir,
         // 不把家庭口令、其他服务的环境变量或用户的 CLI 配置带进识别任务。
         env: { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, CURSOR_API_KEY: apiKey },
-        timeout: 60_000,
+        timeout: CURSOR_TIMEOUT_MS,
         killSignal: 'SIGKILL',
       },
     )

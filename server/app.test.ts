@@ -217,7 +217,7 @@ it('未配置密钥时直接返回 503；配置后校验图片，CLI 不可用�
   expect(await readdir(cfg.dataDir)).toEqual([])
 })
 
-it.each(['auto', 'grok-4.7-xhigh-fast'])(
+it.each(['auto', 'cursor-grok-4.6-medium-fast'])(
   'Cursor CLI (%s) 在独立目录识别，解析正文并在成功和异常后清理',
   async (model) => {
     const cookie = await login()

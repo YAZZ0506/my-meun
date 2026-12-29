@@ -90,10 +90,10 @@ npm run service -- status
 | `DATA_DIR` | `./data` | 数据库和照片 |
 | `BACKUP_DIR` | `DATA_DIR/backups` | 可以指到 iCloud 云盘里的文件夹 |
 | `CURSOR_API_KEY` | 空 | 只在服务端配置，不填时截图识别和 AI 分析返回 503 |
-| `CURSOR_OCR_MODEL` | `grok-4.7-xhigh-fast` | 截图识字和厨房 AI 共用；已有 `.env` 显式配置时以配置为准 |
+| `CURSOR_OCR_MODEL` | `cursor-grok-4.6-medium-fast` | 截图识字和厨房 AI 共用；已有 `.env` 显式配置时以配置为准 |
 | `CURSOR_AGENT_BIN` | `agent` | Cursor CLI 的命令名或可执行文件绝对路径 |
 
-截图识字和 AI 分析共用 Cursor CLI、模型和密钥。服务账号需要能运行 `-p --mode=ask --trust --output-format json`。每次只信任新建的临时目录，单次超时 60 秒，结束后清理。同一服务进程一次只运行一个任务。未配置或调用失败时仍可保留截图、手动粘贴文字或手填食材匹配菜谱。
+截图识字和 AI 分析共用 Cursor CLI、模型和密钥。服务账号需要能运行 `-p --mode=ask --trust --output-format json`。每次只信任新建的临时目录，单次 CLI 上限 180 秒，手机请求上限 195 秒，结束后清理。同一服务进程一次只运行一个任务。未配置或调用失败时仍可保留截图、手动粘贴文字或手填食材匹配菜谱。
 
 点分析或识别才会把对应内容发给 Cursor，可能消耗模型额度。体检和时间线只发选中的菜名及做法文字；口味分析还会发勾选的单菜反馈和做法快照，不附昵称、原帖和照片。冰箱识别只发所选照片，不加入厨房相册；推荐新菜只发核对后的食材名。分析接口没有保存或同步操作。
 
