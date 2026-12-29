@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { accessSync, constants, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { accessSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { request as http } from 'node:http'
 import { request as https } from 'node:https'
 import { homedir } from 'node:os'
@@ -73,9 +73,7 @@ async function status(cfg) {
       console.log(`喵汪厨房运行中：${cfg.tls ? 'https' : 'http'}://${name}:${cfg.port}/`)
       // 前面有反向代理时，HTTPS 由它负责
       if (!cfg.tls && !cfg.trustProxy) {
-        console.log(
-          '注意：现在是 http，手机离开家里的 Wi-Fi 就打不开厨房。换成 https 的步骤见 README「在外面也能打开」。',
-        )
+        console.log('注意：HTTP 不加密，手机也无法离线打开。配置 HTTPS 的步骤见 README。')
       }
       return
     }
@@ -93,7 +91,6 @@ if (command === 'uninstall') {
   if (command !== 'status') {
     accessSync(join(root, '.env'))
     accessSync(join(cfg.webDir, 'index.html'))
-    accessSync(cfg.ocrPath, constants.X_OK)
     if (command === 'install') install()
     else execFileSync('launchctl', ['kickstart', '-k', service])
   }

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
@@ -23,7 +23,7 @@ beforeEach(async () => {
     dataDir: dir,
     backupDir: join(dir, 'backup'),
     webDir: dir,
-    ocrPath: join(dir, 'unavailable'),
+    cursorOcr: null,
     tls: null,
     trustProxy: false,
   }
@@ -60,6 +60,32 @@ it('受保护的同步、备份、照片和 OCR 都需要厨房口令，不与�
   ).toBe(403)
   app = createApp({ ...cfg, accessCode: newId() }, db)
   expect((await post('sync', {}, cookie)).status).toBe(401)
+})
+
+it('同一凭证反复解锁不占名额，第三枚凭证被拒绝且不影响已登记的两台', async () => {
+  const first = await login()
+  const second = await login()
+  const again = await post('unlock', { code: cfg.accessCode }, first)
+  expect(again.status).toBe(200)
+  expect(again.headers.has('set-cookie')).toBe(false)
+  const third = await post('unlock', { code: cfg.accessCode })
+  expect(third.status).toBe(403)
+  expect(third.headers.has('set-cookie')).toBe(false)
+  for (const cookie of [first, second]) {
+    const status = await app.request('/api/status', { headers: { cookie } })
+    expect(await status.json()).toMatchObject({ unlocked: true })
+  }
+  expect(db.prepare('select count(*) as n from devices').get()!.n).toBe(2)
+})
+
+it('已过期、旧口令的凭证不占用当前名额', async () => {
+  const expired = await login()
+  db.exec('update devices set last_seen = 0')
+  await login()
+  await login()
+  expect((await post('sync', {}, expired)).status).toBe(401)
+  app = createApp({ ...cfg, accessCode: '新口令' }, db)
+  expect((await post('unlock', { code: '新口令' })).status).toBe(200)
 })
 
 it('单条校验失败不部分落库；旧版本冲突返回服务端较新的数据', async () => {
@@ -167,16 +193,61 @@ it('照片单独上传，备份包含数据库和图像，恢复时用新的同�
   }
 })
 
-it('非图片和暂时不可用的 OCR 明确报错，不把识别输入放入相册', async () => {
-  const cookie = await login()
-  expect((await post('ocr', {}, cookie)).status).toBe(415)
-  const input = await app.request('/api/ocr', {
+function scan(cookie: string) {
+  return app.request('/api/ocr', {
     method: 'POST',
     headers: { cookie },
     body: new Uint8Array([0xff, 0xd8, 0xff, 0x01]),
   })
-  expect(input.status).toBe(503)
+}
+
+it('未配置密钥时直接返回 503；配置后校验图片，CLI 不可用也只返回统一提示', async () => {
+  const cookie = await login()
+  const disabled = await post('ocr', {}, cookie)
+  expect(disabled.status).toBe(503)
+  expect(await disabled.json()).toEqual({ error: '截图识别功能不可用' })
+  cfg.cursorOcr = { bin: join(cfg.dataDir, 'unavailable'), model: 'auto', apiKey: 'test-key' }
+  expect((await post('ocr', {}, cookie)).status).toBe(415)
+  const failed = await scan(cookie)
+  expect(failed.status).toBe(503)
+  expect(await failed.json()).toEqual({ error: '截图识别功能不可用' })
   expect(await readdir(cfg.dataDir)).toEqual([])
+})
+
+it('Cursor CLI 在独立目录读取 input.jpg，解析 result，成功和异常后都清理目录', async () => {
+  const cookie = await login()
+  const bin = join(cfg.dataDir, 'agent')
+  cfg.cursorOcr = { bin, model: 'test-model', apiKey: 'test-key' }
+  await writeFile(
+    bin,
+    `#!/usr/bin/env node
+const fs = require('node:fs')
+const assert = require('node:assert/strict')
+assert.deepEqual(process.argv.slice(2, 8), ['-p', '--mode=ask', '--output-format', 'json', '--model', 'test-model'])
+assert.match(process.argv[8], /input\\.jpg/)
+assert.equal(process.env.CURSOR_API_KEY, 'test-key')
+assert.equal(process.env.ACCESS_CODE, undefined)
+assert.deepEqual(fs.readdirSync('.'), ['input.jpg'])
+assert.equal(fs.readFileSync('input.jpg').toString('hex'), 'ffd8ff01')
+fs.writeFileSync(__dirname + '/cwd', process.cwd())
+process.stdout.write(fs.readFileSync(__dirname + '/reply'))
+`,
+    { mode: 0o700 },
+  )
+  for (const [reply, status] of [
+    ['not json', 503],
+    [JSON.stringify({ is_error: true, result: '内部错误' }), 503],
+    [JSON.stringify({ result: '   ' }), 422],
+    [JSON.stringify({ result: ' 番茄 2 个\n鸡蛋 3 个\n' }), 200],
+  ] as const) {
+    await writeFile(join(cfg.dataDir, 'reply'), reply)
+    const res = await scan(cookie)
+    expect(res.status).toBe(status)
+    if (status === 200) expect(await res.json()).toEqual({ text: '番茄 2 个\n鸡蛋 3 个' })
+    if (status === 503) expect(await res.json()).toEqual({ error: '截图识别功能不可用' })
+    const cwd = await readFile(join(cfg.dataDir, 'cwd'), 'utf8')
+    await expect(readdir(cwd)).rejects.toMatchObject({ code: 'ENOENT' })
+  }
 })
 
 it('只清理厨房旧备份，保留最近 30 份和往月各一份', () => {

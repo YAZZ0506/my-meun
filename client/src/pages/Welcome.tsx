@@ -9,7 +9,7 @@ import type { Kitchen } from '@/lib/kitchen'
 import { setMe } from '@/lib/prefs'
 import { syncNow, useSync } from '@/lib/sync'
 
-/** 第一次连上家里的 Mac：输一次家庭口令 */
+/** 首次解锁时用家庭口令登记设备 */
 export function Unlock() {
   const { phase } = useSync()
   const [code, setCode] = useState('')
@@ -60,7 +60,7 @@ export function Unlock() {
           </button>
         </div>
         <p role="alert" className="flex min-h-9 items-center justify-center text-center text-[14px] text-tomato-deep">
-          {error || (phase === 'offline' && '没连上家里的 Mac，先连上家里的 Wi-Fi')}
+          {error || (phase === 'offline' && '没连上厨房，请检查网络后重试')}
         </p>
         <button type="submit" className="btn btn-main w-full" disabled={busy || !code.trim()}>
           {busy ? '正在开门…' : '进厨房'}
@@ -68,7 +68,7 @@ export function Unlock() {
       </form>
       <p className="mt-6 flex items-center gap-1.5 text-[13px] text-mute">
         <IconWifi size={16} />
-        每部手机只用输一次，要连着家里的 Wi-Fi
+        首次解锁需联网，最多登记两台设备
       </p>
     </main>
   )

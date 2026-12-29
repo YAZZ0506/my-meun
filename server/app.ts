@@ -99,16 +99,17 @@ export function createApp(cfg: Config, db: DatabaseSync, backups = kitchenBackup
     return c.body(bytes, 200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=31536000, immutable' })
   })
   app.post('/api/ocr', limit(MAX_PHOTO_BYTES), async (c) => {
+    if (!cfg.cursorOcr) return c.json({ error: '截图识别功能不可用' }, 503)
     const bytes = new Uint8Array(await c.req.arrayBuffer())
     if (!isJpeg(bytes)) return c.json({ error: '请上传截图或照片' }, 415)
-    if (recognizing) return c.json({ error: 'Mac 正在识别另一张截图，请稍后再试' }, 429)
+    if (recognizing) return c.json({ error: '正在识别另一张截图，请稍后再试' }, 429)
     recognizing = true
     try {
-      const text = await recognize(cfg.ocrPath, bytes)
+      const text = await recognize(cfg.cursorOcr, bytes)
       if (!text) return c.json({ error: '没认出文字，试试更清晰的截图' }, 422)
       return c.json({ text })
     } catch {
-      return c.json({ error: 'Mac 暂时无法识别这张图，可以保留截图，稍后重试' }, 503)
+      return c.json({ error: '截图识别功能不可用' }, 503)
     } finally {
       recognizing = false
     }
@@ -123,7 +124,7 @@ export function createApp(cfg: Config, db: DatabaseSync, backups = kitchenBackup
   app.get('*', serveStatic({ root: cfg.webDir, path: 'index.html' }))
   app.onError((err, c) => {
     console.error('厨房服务错误', c.req.path, err.message)
-    return c.json({ error: 'Mac 处理失败，请稍后重试' }, 500)
+    return c.json({ error: '厨房服务出错，请稍后重试' }, 500)
   })
   return app
 }

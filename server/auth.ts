@@ -6,6 +6,7 @@ import { getCookie, setCookie } from 'hono/cookie'
 
 // 端口不能隔离 Cookie。和账本在同一个 .local 主机上时必须使用独立的名字。
 const COOKIE = 'mw_kitchen_device'
+const MAX_DEVICES = 2
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const lifetime = 365 * 86400
 
@@ -22,6 +23,11 @@ export function kitchenAuth(db: DatabaseSync, code: string, trustProxy = false) 
   const expected = digest(`kitchen:${code}`)
   const failures = new Map<string, number[]>()
   const lookup = db.prepare('select last_seen from devices where token_hash = ? and code_hash = ?')
+  // 用同一条 SQLite 写语句检查名额并登记，两个请求不能同时拿走最后一个名额。
+  const register = db.prepare(`
+    insert into devices (token_hash, code_hash, last_seen)
+    select ?, ?, ? where (select count(*) from devices where code_hash = ? and last_seen >= ?) < ?
+  `)
 
   function unlocked(c: Context) {
     const token = getCookie(c, COOKIE)
@@ -48,8 +54,10 @@ export function kitchenAuth(db: DatabaseSync, code: string, trustProxy = false) 
       return c.json({ error: '家庭口令不对，请重新输入' }, 401)
     }
     failures.delete(address)
+    if (unlocked(c)) return c.json({ ok: true })
     const token = randomBytes(32).toString('base64url')
-    db.prepare('insert into devices values (?, ?, ?)').run(digest(token), expected, now)
+    const { changes } = register.run(digest(token), expected, now, expected, now - lifetime * 1000, MAX_DEVICES)
+    if (!changes) return c.json({ error: `已登记 ${MAX_DEVICES} 台设备，换机请先在服务器解除旧设备授权` }, 403)
     issue(c, token)
     return c.json({ ok: true })
   }

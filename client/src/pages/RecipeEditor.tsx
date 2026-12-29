@@ -827,7 +827,7 @@ export default function RecipeEditor({ recipe: saved }: { recipe?: Recipe }) {
               <IconScan size={starting ? 32 : 24} stroke={1.6} className={draft.busy ? 'animate-pulse' : undefined} />
             }
             title="截图识字"
-            hint="家里的 Mac 来认"
+            hint="发给 Cursor 识别"
           >
             {(body, className) => (
               <PhotoInput

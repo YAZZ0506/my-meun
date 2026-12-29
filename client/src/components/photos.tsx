@@ -425,7 +425,7 @@ function Unsynced({ id, draft }: { id: string; draft?: PhotoData }) {
   const { error } = useOriginal(id, draft)
   return (
     <p className="min-h-12 px-6 pt-2 pb-[max(14px,env(safe-area-inset-bottom))] text-center text-[13px] text-white/75">
-      {error && '现在看的是小图，回家连上 Wi-Fi 就能看原图'}
+      {error && '原图暂时无法加载，现在显示的是缩略图'}
     </p>
   )
 }

@@ -4,7 +4,7 @@ import type { Photo } from './db'
 export class LockedError extends Error {}
 export class OfflineError extends Error {}
 export const messageOf = (e: unknown) => (e instanceof Error ? e.message : '操作失败，请稍后重试')
-/** 照片还没下到手机里时，直接从家里的 Mac 上看 */
+/** 照片还没下到手机里时，直接从服务器上看 */
 export const photoUrl = (id: string, thumb: boolean) => `/api/photos/${id}${thumb ? '?size=thumb' : ''}`
 
 async function request(path: string, body?: BodyInit, timeout = 20_000) {
@@ -18,7 +18,7 @@ async function request(path: string, body?: BodyInit, timeout = 20_000) {
       signal: AbortSignal.timeout(timeout),
     })
   } catch {
-    throw new OfflineError('没连上家里的 Mac，回家连上 Wi-Fi 再试')
+    throw new OfflineError('没连上厨房，请检查网络后重试')
   }
   if (response.status === 401 && path !== 'unlock') throw new LockedError('请先输入家庭口令')
   return response
@@ -37,7 +37,7 @@ export const api = {
   unlock: (code: string) => json('unlock', JSON.stringify({ code })),
   sync: (input: Push) => json<Pull>('sync', JSON.stringify(input)),
   backup: () => json<{ at: number }>('backup', '{}', 60_000),
-  recognize: (image: Blob) => json<{ text: string }>('ocr', image, 35_000),
+  recognize: (image: Blob) => json<{ text: string }>('ocr', image, 75_000),
   async upload(photo: Photo) {
     const body = new FormData()
     body.set('full', photo.full!, `${photo.id}.jpg`)

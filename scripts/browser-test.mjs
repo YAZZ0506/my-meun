@@ -3,7 +3,6 @@
 //   npm run test:browser            全部
 //   npm run test:browser -- 买菜     只跑名字里带「买菜」的
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
@@ -17,7 +16,6 @@ import { root } from '../server/config.ts'
 import { openDb } from '../server/store.ts'
 
 const review = join(root, 'dist/review')
-const ocrPath = join(root, 'dist/kitchen-ocr')
 const PHONE = {
   viewport: { width: 390, height: 844 },
   deviceScaleFactor: 2,
@@ -50,7 +48,7 @@ async function kitchen(browser, name, run) {
     backupDir: join(dir, 'backup'),
     accessCode: randomUUID(),
     webDir: join(root, 'dist/client'),
-    ocrPath,
+    cursorOcr: null,
     tls: null,
     trustProxy: false,
   }
@@ -356,10 +354,12 @@ const SCENES = {
     await check(phone, '两人都打了分')
   },
 
-  /** 截图交给 Mac 认字；认不出或没连上时截图还在 */
+  /** 模拟识字结果，浏览器测试不使用真实密钥或向外发送截图。 */
   async 识字({ open, check }) {
-    if (!existsSync(ocrPath)) return console.warn('没有 dist/kitchen-ocr，跳过识字（需要在 macOS 上 npm run build）')
     const phone = await open('喵喵')
+    await phone.route('**/api/ocr', (route) =>
+      route.fulfill({ json: { text: '食材\n番茄 2 个\n鸡蛋 3 个\n做法\n1. 先炒鸡蛋盛出\n2. 再炒番茄 3 分钟' } }),
+    )
     const shot = await sharp(
       Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="640"><rect width="1100" height="640" fill="white"/><g font-family="PingFang SC" font-size="52" fill="black">
       <text x="45" y="100">食材</text><text x="45" y="190">番茄 2 个</text><text x="45" y="280">鸡蛋 3 个</text><text x="45" y="390">做法</text><text x="45" y="480">1. 先炒鸡蛋盛出</text><text x="45" y="570">2. 再炒番茄 3 分钟</text></g></svg>`),
@@ -368,7 +368,7 @@ const SCENES = {
       .toBuffer()
     await phone.goto(`${new URL(phone.url()).origin}/recipes/new`)
     await phone.getByLabel('选截图来识字').setInputFiles({ name: '菜谱.png', mimeType: 'image/png', buffer: shot })
-    await button(phone, '放进菜谱').and(phone.locator(':enabled')).waitFor({ timeout: 40_000 })
+    await seen(button(phone, '放进菜谱').and(phone.locator(':enabled')))
     await seen(text(phone, '食材 2 样'))
     await check(phone, '认出来的字')
     await button(phone, '放进菜谱').click()
@@ -487,13 +487,13 @@ const SCENES = {
     await seen(text(phone, '买好了 1 样'))
   },
 
-  /** http 地址存不下离线的页面，出门就是一片白：在家时就要说清楚 */
+  /** http 地址存不下离线页面，联网时就要说清楚 */
   async 普通地址({ open, check, url }) {
     const phone = await open('喵喵', PHONE, {}, url.replace('127.0.0.1', 'kitchen.test'))
     await tab(phone, '我们').click()
     await seen(text(phone, '打不开', true))
     await text(phone, '这个图标是 http 地址').scrollIntoViewIfNeeded()
-    await check(phone, '在外面打不开')
+    await check(phone, '离线打不开')
   },
 
   /** 出门没网照样记；写到一半页面被清掉能接着写；装到桌面后离线也打得开 */

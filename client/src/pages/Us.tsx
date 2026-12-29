@@ -381,14 +381,14 @@ function Settings() {
     checking: '正在连接…',
     syncing: '正在同步…',
     idle: waiting || `${when(point?.lastSyncAt)} 同步过`,
-    offline: waiting || `没连上 Mac，上次 ${when(point?.lastSyncAt)}`,
+    offline: waiting || `离线，上次同步：${when(point?.lastSyncAt)}`,
     locked: '要重新输口令',
     error: message || '同步出了问题',
   }[phase]
   const away =
     offline.state === 'insecure'
-      ? '这个图标是 http 地址，手机不会存下离线的页面，出门后点开就是一片白。给 Mac 上的厨房配好 https，再用新地址重新添加到主屏幕。换之前先看上面：同步过、没有待传的，才不会落下东西。'
-      : offline.state === 'failed' && `离线的页面没有存成（${offline.reason}）。在家重新打开一次试试。`
+      ? '这个图标是 http 地址，手机无法保存离线页面。确认已同步、没有待传的内容后，用 https 地址重新添加到主屏幕。'
+      : offline.state === 'failed' && `离线页面没有保存成功（${offline.reason}）。联网后重新打开一次试试。`
   const backup = async () => {
     setBusy(true)
     try {
@@ -446,8 +446,8 @@ function Settings() {
           />
           <Row
             icon={<IconDatabase size={21} />}
-            label="备份到 Mac"
-            value={busy ? '正在备份…' : online ? `上次 ${when(lastBackupAt)}` : '连上 Mac 才能备份'}
+            label="备份到服务器"
+            value={busy ? '正在备份…' : online ? `上次 ${when(lastBackupAt)}` : '联网后可备份'}
             disabled={busy || !online}
             onClick={() => void backup()}
           />
@@ -455,7 +455,7 @@ function Settings() {
             <span className="flex w-8 justify-center">
               <IconDoorExit size={21} />
             </span>
-            <span className="flex-1">在外面打开</span>
+            <span className="flex-1">离线打开</span>
             <span className={cx('text-[13px]', away ? 'text-tomato-deep' : 'text-mute')}>
               {{ ready: '可以', saving: '还在准备', insecure: '打不开', failed: '打不开' }[offline.state]}
             </span>
@@ -463,7 +463,7 @@ function Settings() {
         </div>
         {away && <p className="mt-2 px-1 text-[13px] leading-relaxed text-tomato-deep">{away}</p>}
         <p className="mt-2 px-1 text-[13px] leading-relaxed text-mute">
-          写的东西先存在手机里，回家连上 Wi-Fi 会自动传到 Mac，另一部手机也就看到了。Mac 每天自动备份。
+          记录先保存在手机里，联网后自动同步到另一部手机。服务器每天自动备份已同步的内容。
         </p>
       </section>
       <section>

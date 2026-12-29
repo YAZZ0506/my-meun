@@ -1,4 +1,4 @@
-// 现成的做法贴进来，自动拆成食材和步骤；截图先交给家里的 Mac 认字
+// 现成的做法贴进来，自动拆成食材和步骤；截图先交给 Cursor 识字
 import { IconClipboardText } from '@tabler/icons-react'
 import { useEffect, useRef, useState } from 'react'
 import { parseRecipeText, type ParsedRecipe } from '@shared/recipeText'

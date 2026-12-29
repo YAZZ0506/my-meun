@@ -14,7 +14,7 @@ async function applyPage(database: KitchenDB, sent: KitchenDoc[], page: Pull, ch
         if (photo.full && photo.thumb) photo.state = 'upload'
       })
     } else {
-      // 只清掉当时发送的版本。等 Mac 回包期间新编辑的记录还要再推。
+      // 只清掉当时发送的版本。等服务器回包期间新编辑的记录还要再推。
       for (const doc of sent) {
         const local = await docs.get(doc.id)
         if (local?.updatedAt === doc.updatedAt) await docs.update(doc.id, { dirty: 0 })
@@ -123,7 +123,7 @@ export function syncNow() {
 
 export async function backupNow() {
   await syncNow()
-  if (state.phase !== 'idle') throw new Error('请先连上 Mac 完成同步')
+  if (state.phase !== 'idle') throw new Error('请先完成同步再备份')
   const { at } = await api.backup()
   update({ lastBackupAt: at })
 }
