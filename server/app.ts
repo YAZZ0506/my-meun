@@ -105,9 +105,9 @@ export function createApp(cfg: Config, db: DatabaseSync, backups = kitchenBackup
     if (recognizing) return c.json({ error: '正在识别另一张截图，请稍后再试' }, 429)
     recognizing = true
     try {
-      const text = await recognize(cfg.cursorOcr, bytes)
-      if (!text) return c.json({ error: '没认出文字，试试更清晰的截图' }, 422)
-      return c.json({ text })
+      const result = await recognize(cfg.cursorOcr, bytes)
+      if (!result.text) return c.json({ error: '没认出文字，试试更清晰的截图' }, 422)
+      return c.json(result)
     } catch {
       return c.json({ error: '截图识别功能不可用' }, 503)
     } finally {

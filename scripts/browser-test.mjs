@@ -357,9 +357,8 @@ const SCENES = {
   /** 模拟识字结果，浏览器测试不使用真实密钥或向外发送截图。 */
   async 识字({ open, check }) {
     const phone = await open('喵喵')
-    await phone.route('**/api/ocr', (route) =>
-      route.fulfill({ json: { text: '食材\n番茄 2 个\n鸡蛋 3 个\n做法\n1. 先炒鸡蛋盛出\n2. 再炒番茄 3 分钟' } }),
-    )
+    const original = '食材\n番茄 2 个\n鸡蛋 3 个\n做法\n1. 先炒鸡蛋盛出\n2. 再炒番茄 3 分钟'
+    await phone.route('**/api/ocr', (route) => route.fulfill({ json: { text: original, model: 'Gemini Neon' } }))
     const shot = await sharp(
       Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="640"><rect width="1100" height="640" fill="white"/><g font-family="PingFang SC" font-size="52" fill="black">
       <text x="45" y="100">食材</text><text x="45" y="190">番茄 2 个</text><text x="45" y="280">鸡蛋 3 个</text><text x="45" y="390">做法</text><text x="45" y="480">1. 先炒鸡蛋盛出</text><text x="45" y="570">2. 再炒番茄 3 分钟</text></g></svg>`),
@@ -370,13 +369,64 @@ const SCENES = {
     await phone.getByLabel('选截图来识字').setInputFiles({ name: '菜谱.png', mimeType: 'image/png', buffer: shot })
     await seen(button(phone, '放进菜谱').and(phone.locator(':enabled')))
     await seen(text(phone, '食材 2 样'))
+    await seen(text(phone, 'Gemini Neon', true))
     await check(phone, '认出来的字')
+    await text(phone, '查看原文', true).click()
+    assert.equal(await phone.getByLabel('截图识别状态').locator('details[open] p').innerText(), original)
+    await check(phone, '识别原文')
+    await text(phone, '收起原文', true).click()
     await button(phone, '放进菜谱').click()
     await field(phone, '菜名').fill('番茄炒蛋')
     await seen(text(phone, '存下的截图'))
     await button(phone, '存好').click()
     await seen(text(phone, '先炒鸡蛋盛出'))
     await seen(phone.getByRole('button', { name: /开始计时 3\s*分钟/ }))
+  },
+
+  async 多图识字({ open, check }) {
+    const phone = await open('汪汪', { ...PHONE, viewport: { width: 340, height: 740 } })
+    const first = Promise.withResolvers()
+    const second = Promise.withResolvers()
+    let calls = 0
+    await phone.route('**/api/ocr', async (route) => {
+      if (++calls === 1) {
+        await first.promise
+        return route.fulfill({ json: { text: '食材\n青菜 1 把', model: 'Gemini Neon' } })
+      }
+      if (calls === 2) {
+        await second.promise
+        return route.fulfill({ status: 503, json: { error: '截图识别功能不可用' } })
+      }
+      return route.fulfill({ json: { text: '做法\n1. 炒青菜 2 分钟', model: 'auto' } })
+    })
+    await phone.goto(`${new URL(phone.url()).origin}/recipes/new`)
+    await phone
+      .getByLabel('选截图来识字')
+      .setInputFiles([await picture('#649753'), await picture('#efbb55'), await picture('#bb524a')])
+    const rows = phone.getByLabel('截图识别状态').getByRole('listitem')
+    await seen(
+      rows
+        .nth(0)
+        .getByRole('timer')
+        .filter({ hasText: /已用 [1-9]\d* 秒/ }),
+    )
+    await seen(rows.nth(1).getByText('等待中'))
+    assert.equal(calls, 1)
+    first.resolve()
+    await seen(rows.nth(1).getByText('识别中'))
+    await rows.nth(0).getByText('查看原文').click()
+    await seen(rows.nth(0).getByText('青菜 1 把'))
+    await check(phone, '逐张识别')
+    second.resolve()
+    await seen(rows.nth(1).getByText('截图识别功能不可用'))
+    await seen(rows.nth(2).getByText('自动选择模型'))
+    await seen(button(phone, '放进菜谱').and(phone.locator(':enabled')))
+    assert.equal(calls, 3)
+    assert.equal(await phone.getByRole('timer').count(), 0)
+    await text(phone, '收起原文', true).click()
+    await check(phone, '保留成功结果')
+    await text(phone, '改原文，重新整理').click()
+    assert.equal(await field(phone, '做法原文').inputValue(), '食材\n青菜 1 把\n做法\n1. 炒青菜 2 分钟')
   },
 
   /** 出去吃、从相册补记、日历、搜索、编辑和删除 */

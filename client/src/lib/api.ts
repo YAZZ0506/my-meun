@@ -37,7 +37,7 @@ export const api = {
   unlock: (code: string) => json('unlock', JSON.stringify({ code })),
   sync: (input: Push) => json<Pull>('sync', JSON.stringify(input)),
   backup: () => json<{ at: number }>('backup', '{}', 60_000),
-  recognize: (image: Blob) => json<{ text: string }>('ocr', image, 75_000),
+  recognize: (image: Blob) => json<{ text: string; model: string }>('ocr', image, 75_000),
   async upload(photo: Photo) {
     const body = new FormData()
     body.set('full', photo.full!, `${photo.id}.jpg`)

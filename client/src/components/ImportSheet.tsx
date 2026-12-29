@@ -1,5 +1,12 @@
 // 现成的做法贴进来，自动拆成食材和步骤；截图先交给 Cursor 识字
-import { IconClipboardText } from '@tabler/icons-react'
+import {
+  IconAlertCircle,
+  IconChevronDown,
+  IconCircleCheck,
+  IconClipboardText,
+  IconClock,
+  IconLoader2,
+} from '@tabler/icons-react'
 import { useEffect, useRef, useState } from 'react'
 import { parseRecipeText, type ParsedRecipe } from '@shared/recipeText'
 import { Icon } from '@/art/Art'
@@ -99,6 +106,78 @@ function Preview({
 
 export type Imported = Pick<ParsedRecipe, 'title' | 'servings' | 'minutes' | 'ingredients' | 'steps' | 'tips' | 'tags'>
 
+type Scan = { elapsed: number } & (Awaited<ReturnType<typeof api.recognize>> | { error: string })
+
+function ScanTimer() {
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    const start = performance.now()
+    const timer = setInterval(() => setSeconds(Math.floor((performance.now() - start) / 1000)), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  return (
+    <span role="timer" className="num ml-auto text-mute">
+      已用 {seconds} 秒
+    </span>
+  )
+}
+
+function ScanRow({ n, scan, current }: { n: number; scan?: Scan; current: boolean }) {
+  const label = <span className="font-semibold">第 {n} 张</span>
+  if (!scan) {
+    return (
+      <div className="flex items-center gap-2.5 px-3 py-3.5">
+        {current ? (
+          <IconLoader2 size={21} className="animate-spin text-tomato-deep" />
+        ) : (
+          <IconClock size={21} className="text-mute" />
+        )}
+        {label}
+        <span className="text-mute">{current ? '识别中' : '等待中'}</span>
+        {current && <ScanTimer />}
+      </div>
+    )
+  }
+  const failed = 'error' in scan
+  const info = (
+    <span className="flex min-w-0 flex-1 items-center gap-2.5">
+      {failed ? (
+        <IconAlertCircle size={21} className="shrink-0 text-tomato-deep" />
+      ) : (
+        <IconCircleCheck size={21} className="shrink-0 text-mint-deep" />
+      )}
+      <span className="min-w-0">
+        <span className="flex flex-wrap items-baseline gap-x-2">
+          {label}
+          <span className={failed ? 'text-tomato-deep' : 'text-mint-deep'}>{failed ? '识别失败' : '已识别'}</span>
+          <span className="num text-[13px] text-mute">
+            {scan.elapsed < 1000 ? '不到 1 秒' : `${(scan.elapsed / 1000).toFixed(1)} 秒`}
+          </span>
+        </span>
+        <span className="mt-0.5 block text-[13px] text-mute [overflow-wrap:anywhere]">
+          {failed ? scan.error : scan.model === 'auto' ? '自动选择模型' : scan.model}
+        </span>
+      </span>
+    </span>
+  )
+  if (failed) return <div className="px-3 py-3">{info}</div>
+  return (
+    <details className="group">
+      <summary className="flex cursor-pointer items-center gap-2 px-3 py-3 hover:bg-cream active:bg-butter-soft [&::-webkit-details-marker]:hidden">
+        {info}
+        <span className="flex shrink-0 items-center gap-1 text-tomato-deep">
+          <span className="group-open:hidden">查看原文</span>
+          <span className="hidden group-open:inline">收起原文</span>
+          <IconChevronDown size={16} className="transition-transform group-open:rotate-180" />
+        </span>
+      </summary>
+      <p className="mx-3 mb-3 rounded-xl bg-cream p-3 text-[15px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {scan.text}
+      </p>
+    </details>
+  )
+}
+
 export function ImportSheet({
   screens,
   initial = '',
@@ -114,31 +193,31 @@ export function ImportSheet({
   const [text, setText] = useState(initial)
   const [parsed, setParsed] = useState<ParsedRecipe | null>(() => (initial ? parseRecipeText(initial) : null))
   const [dropped, setDropped] = useState(new Set<string>())
-  const [progress, setProgress] = useState(screens ? 0 : -1)
-  const [error, setError] = useState('')
+  const [scans, setScans] = useState<Scan[]>([])
+  const reading = screens && scans.length < screens.length
+  const error = scans.some((scan) => 'error' in scan)
   const box = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
     if (!screens) return
     let active = true
     void (async () => {
-      const parts: string[] = []
-      let problem = ''
-      for (const [i, screen] of screens.entries()) {
-        if (!active) return
-        setProgress(i)
+      const finished: Scan[] = []
+      for (const screen of screens) {
+        const start = performance.now()
+        let result
         try {
-          parts.push((await api.recognize(await original(screen.id, screen.photo))).text)
+          result = await api.recognize(await original(screen.id, screen.photo))
         } catch (e) {
-          problem = messageOf(e)
+          result = { error: messageOf(e) }
         }
+        if (!active) return
+        finished.push({ ...result, elapsed: performance.now() - start })
+        setScans([...finished])
       }
-      if (!active) return
-      const all = parts.join('\n')
-      setProgress(-1)
+      const all = finished.flatMap((scan) => ('text' in scan ? [scan.text] : [])).join('\n')
       setText(all)
       if (all) setParsed(parseRecipeText(all, { wrapped: true }))
-      setError(problem)
     })()
     return () => {
       active = false
@@ -191,16 +270,28 @@ export function ImportSheet({
         </div>
       }
     >
-      {progress >= 0 ? (
-        <div className="flex flex-col items-center gap-3 pt-14 text-center text-[15px] text-mute">
-          <Face id={me} size={84} hat className="anim-bob" />
-          正在看第 {progress + 1} 张，共 {screens!.length} 张…
-        </div>
-      ) : (
+      {screens && (
+        <>
+          {reading && (
+            <div role="status" className="flex flex-col items-center gap-3 py-6 text-center text-[15px] text-mute">
+              <Face id={me} size={84} hat className="anim-bob" />
+              正在看第 {scans.length + 1} 张，共 {screens.length} 张…
+            </div>
+          )}
+          <ol aria-label="截图识别状态" className="card rows mb-4 overflow-hidden text-[14px]">
+            {screens.map((screen, i) => (
+              <li key={screen.id}>
+                <ScanRow n={i + 1} scan={scans[i]} current={i === scans.length} />
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+      {!reading && (
         <div className="flex flex-col gap-4">
           {error && (
             <p className="rounded-2xl bg-tomato-soft px-4 py-3 text-[14px] text-tomato-deep">
-              {error}。截图会留在菜谱里，之后编辑时可以再认一次。
+              截图会留在菜谱里，之后编辑时可以再认一次。
             </p>
           )}
           {good ? (

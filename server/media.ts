@@ -45,7 +45,8 @@ export async function recognize({ bin, model, apiKey }: NonNullable<Config['curs
   const dir = await mkdtemp(join(tmpdir(), 'kitchen-scan-'))
   try {
     await writeFile(join(dir, 'input.jpg'), bytes, { mode: 0o600 })
-    const agent = runAgent(bin, ['-p', '--mode=ask', '--output-format', 'json', '--model', model, prompt], {
+    // 非交互模式无法确认工作区信任；只在本次新建的临时目录中使用 --trust。
+    const agent = runAgent(bin, ['-p', '--mode=ask', '--trust', '--output-format', 'json', '--model', model, prompt], {
       cwd: dir,
       // 不把家庭口令、其他服务的环境变量或用户的 CLI 配置带进识别任务。
       env: { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, CURSOR_API_KEY: apiKey },
@@ -56,7 +57,9 @@ export async function recognize({ bin, model, apiKey }: NonNullable<Config['curs
     const { stdout } = await agent
     const { result, is_error } = JSON.parse(stdout)
     if (is_error || typeof result !== 'string') throw new Error('截图识别功能不可用')
-    return result.trim()
+    // auto 会把选中模型的提示作为独立段落放在识别正文前。
+    const route = model === 'auto' ? /^> Auto routed to ([^\r\n]+)\r?\n\r?\n/.exec(result) : null
+    return { text: result.slice(route?.[0].length ?? 0).trim(), model: route ? route[1].trim() : model }
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

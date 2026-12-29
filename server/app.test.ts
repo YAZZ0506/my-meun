@@ -214,17 +214,19 @@ it('未配置密钥时直接返回 503；配置后校验图片，CLI 不可用�
   expect(await readdir(cfg.dataDir)).toEqual([])
 })
 
-it('Cursor CLI 在独立目录读取 input.jpg，解析 result，成功和异常后都清理目录', async () => {
+it.each(['auto', 'test-model'])('Cursor CLI (%s) 在独立目录识别，解析正文并在成功和异常后清理', async (model) => {
   const cookie = await login()
   const bin = join(cfg.dataDir, 'agent')
-  cfg.cursorOcr = { bin, model: 'test-model', apiKey: 'test-key' }
+  cfg.cursorOcr = { bin, model, apiKey: 'test-key' }
   await writeFile(
     bin,
     `#!/usr/bin/env node
 const fs = require('node:fs')
 const assert = require('node:assert/strict')
-assert.deepEqual(process.argv.slice(2, 8), ['-p', '--mode=ask', '--output-format', 'json', '--model', 'test-model'])
-assert.match(process.argv[8], /input\\.jpg/)
+assert.deepEqual(process.argv.slice(2, -1), ['-p', '--mode=ask', '--trust', '--output-format', 'json', '--model', '${model}'])
+assert.match(process.argv.at(-1), /input\\.jpg/)
+assert.equal(fs.realpathSync(process.env.HOME), process.cwd())
+assert.equal(process.env.TMPDIR, process.env.HOME)
 assert.equal(process.env.CURSOR_API_KEY, 'test-key')
 assert.equal(process.env.ACCESS_CODE, undefined)
 assert.deepEqual(fs.readdirSync('.'), ['input.jpg'])
@@ -234,16 +236,27 @@ process.stdout.write(fs.readFileSync(__dirname + '/reply'))
 `,
     { mode: 0o700 },
   )
-  for (const [reply, status] of [
+  const routed = '> Auto routed to Gemini Neon\n\n7284'
+  const body = `做法\n${routed}`
+  const singleLine = '> Auto routed to Gemini Neon\n7284'
+  for (const [reply, status, text, expectedModel = model] of [
     ['not json', 503],
     [JSON.stringify({ is_error: true, result: '内部错误' }), 503],
     [JSON.stringify({ result: '   ' }), 422],
-    [JSON.stringify({ result: ' 番茄 2 个\n鸡蛋 3 个\n' }), 200],
+    [JSON.stringify({ result: ' 番茄 2 个\n鸡蛋 3 个\n' }), 200, '番茄 2 个\n鸡蛋 3 个'],
+    [
+      JSON.stringify({ result: routed }),
+      200,
+      model === 'auto' ? '7284' : routed,
+      model === 'auto' ? 'Gemini Neon' : model,
+    ],
+    [JSON.stringify({ result: body }), 200, body],
+    [JSON.stringify({ result: singleLine }), 200, singleLine],
   ] as const) {
     await writeFile(join(cfg.dataDir, 'reply'), reply)
     const res = await scan(cookie)
     expect(res.status).toBe(status)
-    if (status === 200) expect(await res.json()).toEqual({ text: '番茄 2 个\n鸡蛋 3 个' })
+    if (status === 200) expect(await res.json()).toEqual({ text, model: expectedModel })
     if (status === 503) expect(await res.json()).toEqual({ error: '截图识别功能不可用' })
     const cwd = await readFile(join(cfg.dataDir, 'cwd'), 'utf8')
     await expect(readdir(cwd)).rejects.toMatchObject({ code: 'ENOENT' })
