@@ -1,4 +1,6 @@
+import type { AdviceRequest, Ideas, Review, ReviewRequest, Timeline } from '@shared/advice'
 import type { Pull, Push } from '@shared/model'
+import type { RecipeScan } from '@shared/scan'
 import type { Photo } from './db'
 
 export class LockedError extends Error {}
@@ -37,7 +39,12 @@ export const api = {
   unlock: (code: string) => json('unlock', JSON.stringify({ code })),
   sync: (input: Push) => json<Pull>('sync', JSON.stringify(input)),
   backup: () => json<{ at: number }>('backup', '{}', 60_000),
-  recognize: (image: Blob) => json<{ text: string; model: string }>('ocr', image, 75_000),
+  recognize: (image: Blob) => json<RecipeScan>('ocr', image, 75_000),
+  review: (input: ReviewRequest) => json<Review & { model: string }>('ai', JSON.stringify(input), 75_000),
+  timeline: (dishes: Extract<AdviceRequest, { task: 'timeline' }>['dishes']) =>
+    json<Timeline & { model: string }>('ai', JSON.stringify({ task: 'timeline', dishes }), 75_000),
+  fridge: (image: Blob) => json<{ foods: string[]; model: string }>('ai/fridge', image, 75_000),
+  ideas: (foods: string[]) => json<Ideas & { model: string }>('ai', JSON.stringify({ task: 'ideas', foods }), 75_000),
   async upload(photo: Photo) {
     const body = new FormData()
     body.set('full', photo.full!, `${photo.id}.jpg`)

@@ -5,6 +5,7 @@ import {
   IconChevronRight,
   IconCopy,
   IconPencil,
+  IconReportSearch,
   IconShoppingCartPlus,
   IconToolsKitchen2,
 } from '@tabler/icons-react'
@@ -16,6 +17,7 @@ import { Icon } from '@/art/Art'
 import { WantButton } from '@/components/cards'
 import { IngredientList, PlatformBadge, StepList } from '@/components/Method'
 import { Gallery, Photo, Strip } from '@/components/photos'
+import { ReviewSheet, type ReviewTarget } from '@/components/ReviewSheet'
 import { Sheet } from '@/components/Sheet'
 import { showToast } from '@/components/Toast'
 import {
@@ -186,11 +188,14 @@ export default function RecipeDetail({ recipe }: { recipe: Recipe }) {
   const go = useGo()
   const cooks = cooksFor(k, recipe)
   const last = cooks[0]
-  const [sourceId, setSourceId] = useState(last?.source.id)
+  const [sourceId, setSourceId] = useState(
+    () => new URLSearchParams(window.location.search).get('source') ?? last?.source.id,
+  )
   const source = recipe.sources.find((s) => s.id === sourceId) ?? recipe.sources[0]
   const [servings, setServings] = useState(source.servings)
   const [ready, setReady] = useState(new Set<string>())
   const [planning, setPlanning] = useState(false)
+  const [review, setReview] = useState<ReviewTarget>()
   useEffect(() => {
     setServings(source.servings)
     setReady(new Set())
@@ -345,6 +350,25 @@ export default function RecipeDetail({ recipe }: { recipe: Recipe }) {
           </div>
         )}
 
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            className="btn btn-small !min-h-11 hover:!bg-butter-soft"
+            onClick={() => setReview({ recipe, source, task: 'check' })}
+          >
+            <IconReportSearch size={20} />
+            菜谱体检
+          </button>
+          <button
+            type="button"
+            className="btn btn-small !min-h-11 hover:!bg-butter-soft"
+            onClick={() => setReview({ recipe, source, task: 'taste' })}
+          >
+            <Icon name="heart" size={21} />
+            口味分析
+          </button>
+        </div>
+
         {source.ingredients.length > 0 && (
           <section>
             <SectionTitle right={<Stepper value={servings} onChange={setServings} unit="人份" label="几个人吃" />}>
@@ -438,6 +462,7 @@ export default function RecipeDetail({ recipe }: { recipe: Recipe }) {
         </button>
       </div>
       {planning && <PlanSheet recipe={recipe} onClose={() => setPlanning(false)} />}
+      {review && <ReviewSheet {...review} onClose={() => setReview(undefined)} />}
     </article>
   )
 }

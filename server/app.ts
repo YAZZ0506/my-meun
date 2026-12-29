@@ -1,9 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { serveStatic } from '@hono/node-server/serve-static'
-import { Hono } from 'hono'
+import { type Context, Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { compress } from 'hono/compress'
 import { z } from 'zod'
+import { adviceRequest, type AdviceRequest } from '../shared/advice.ts'
 import {
   BATCH_SIZE,
   ID_PATTERN,
@@ -13,6 +14,7 @@ import {
   PROTOCOL,
   syncRequest,
 } from '../shared/model.ts'
+import { advise } from './advice.ts'
 import { kitchenAuth } from './auth.ts'
 import { kitchenBackups } from './backup.ts'
 import type { Config } from './config.ts'
@@ -35,7 +37,9 @@ function sameHost(origin: string | undefined, host: string | undefined) {
 export function createApp(cfg: Config, db: DatabaseSync, backups = kitchenBackups(db, cfg)) {
   const app = new Hono()
   const auth = kitchenAuth(db, cfg.accessCode, cfg.trustProxy)
-  let recognizing = false
+  let active: 'ocr' | 'advice' | undefined
+  const busy = (c: Context) =>
+    c.json({ error: active === 'ocr' ? '正在识别另一张截图，请稍后再试' : '正在分析另一份请求，请稍后再试' }, 429)
 
   app.use('*', async (c, next) => {
     await next()
@@ -102,17 +106,41 @@ export function createApp(cfg: Config, db: DatabaseSync, backups = kitchenBackup
     if (!cfg.cursorOcr) return c.json({ error: '截图识别功能不可用' }, 503)
     const bytes = new Uint8Array(await c.req.arrayBuffer())
     if (!isJpeg(bytes)) return c.json({ error: '请上传截图或照片' }, 415)
-    if (recognizing) return c.json({ error: '正在识别另一张截图，请稍后再试' }, 429)
-    recognizing = true
+    if (active) return busy(c)
+    active = 'ocr'
     try {
       const result = await recognize(cfg.cursorOcr, bytes)
-      if (!result.text) return c.json({ error: '没认出文字，试试更清晰的截图' }, 422)
+      if (!result?.text) return c.json({ error: '没认出文字，试试更清晰的截图' }, 422)
       return c.json(result)
     } catch {
       return c.json({ error: '截图识别功能不可用' }, 503)
     } finally {
-      recognizing = false
+      active = undefined
     }
+  })
+  const analyze = async (c: Context, input: AdviceRequest | Uint8Array) => {
+    if (!cfg.cursorOcr) return c.json({ error: '厨房 AI 功能不可用' }, 503)
+    if (active) return busy(c)
+    active = 'advice'
+    try {
+      const result = await advise(cfg.cursorOcr, input)
+      if (!result) return c.json({ error: '这次的分析结果不完整，请重试' }, 422)
+      return c.json(result)
+    } catch {
+      return c.json({ error: '厨房 AI 功能不可用' }, 503)
+    } finally {
+      active = undefined
+    }
+  }
+  app.post('/api/ai', limit(MAX_DOC_BYTES), async (c) => {
+    const input = adviceRequest.safeParse(await c.req.json().catch(() => null))
+    if (!input.success) return c.json({ error: '请检查要分析的内容' }, 400)
+    return analyze(c, input.data)
+  })
+  app.post('/api/ai/fridge', limit(MAX_PHOTO_BYTES), async (c) => {
+    const bytes = new Uint8Array(await c.req.arrayBuffer())
+    if (!isJpeg(bytes)) return c.json({ error: '请上传冰箱照片' }, 415)
+    return analyze(c, bytes)
   })
   app.post('/api/backup', async (c) => c.json({ at: await backups.run() }))
   app.all('/api/*', (c) => c.json({ error: '接口不存在' }, 404))

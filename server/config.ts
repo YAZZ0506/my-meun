@@ -23,7 +23,7 @@ export function config() {
     cursorOcr: apiKey
       ? {
           apiKey,
-          model: process.env.CURSOR_OCR_MODEL?.trim() || 'auto',
+          model: process.env.CURSOR_OCR_MODEL?.trim() || 'grok-4.7-xhigh-fast',
           bin: process.env.CURSOR_AGENT_BIN?.trim() || 'agent',
         }
       : null,

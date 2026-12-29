@@ -56,6 +56,8 @@ export interface RecipeForm {
   recipe: Recipe
   /** 正在写的是哪种做法 */
   current: string
+  /** 只在本机草稿标记，提醒核对，保存时不进入菜谱。 */
+  fromAdvice?: true
 }
 
 const MINUTES = [10, 15, 20, 30, 45, 60, 90, 120]
@@ -603,6 +605,7 @@ export default function RecipeEditor({ recipe: saved }: { recipe?: Recipe }) {
   if (!draft.ready) return null
   const { recipe } = form
   const source = recipe.sources.find((s) => s.id === form.current) ?? recipe.sources[0]
+  const staleAdvice = form.fromAdvice && recipe.updatedAt !== (saved?.updatedAt ?? 0)
   const guess = courseOf({ ...recipe, course: '' })
   const course = courseInfo(recipe.course || guess)
   const starting = !saved && recipe.sources.length === 1 && isBlank({ ...source, url: '' })
@@ -645,6 +648,7 @@ export default function RecipeEditor({ recipe: saved }: { recipe?: Recipe }) {
 
   const submit = async () => {
     if (saving || draft.busy) return
+    if (staleAdvice) return showToast('菜谱已更新，请重新分析后再确认')
     if (!recipe.name.trim()) {
       showToast('给这道菜起个名字')
       nameBox.current?.focus()
@@ -715,10 +719,18 @@ export default function RecipeEditor({ recipe: saved }: { recipe?: Recipe }) {
         onBack={() => (draft.touched ? setSheet('leave') : goBack())}
       />
       {draft.restored && (
-        <p className="mb-3 flex items-center justify-between rounded-2xl bg-butter-soft px-4 py-2 text-[14px]">
-          接着上次没写完的
-          <button type="button" className="font-semibold" onClick={() => void draft.restart()}>
-            重新开始
+        <p className="mb-3 flex items-center justify-between gap-2 rounded-2xl bg-butter-soft px-4 py-2 text-[14px]">
+          {staleAdvice
+            ? '菜谱已更新，请重新分析后再确认'
+            : form.fromAdvice
+              ? '已带入建议，核对后再点「存好」'
+              : '接着上次没写完的'}
+          <button
+            type="button"
+            className="shrink-0 font-semibold"
+            onClick={() => void (staleAdvice ? drop() : draft.restart())}
+          >
+            {staleAdvice ? '放弃草稿' : '重新开始'}
           </button>
         </p>
       )}
@@ -780,7 +792,11 @@ export default function RecipeEditor({ recipe: saved }: { recipe?: Recipe }) {
               className="btn btn-small"
               onClick={() => {
                 const next = newSource()
-                change((f) => ({ current: next.id, recipe: { ...f.recipe, sources: [...f.recipe.sources, next] } }))
+                change((f) => ({
+                  ...f,
+                  current: next.id,
+                  recipe: { ...f.recipe, sources: [...f.recipe.sources, next] },
+                }))
               }}
             >
               <IconPlus size={16} />
@@ -984,7 +1000,7 @@ export default function RecipeEditor({ recipe: saved }: { recipe?: Recipe }) {
       </div>
 
       <div className="dock">
-        <button type="submit" className="btn btn-main w-full" disabled={saving || draft.busy}>
+        <button type="submit" className="btn btn-main w-full" disabled={saving || draft.busy || staleAdvice}>
           {draft.busy ? '照片处理中…' : saving ? '正在保存…' : '存好'}
         </button>
       </div>
@@ -1034,7 +1050,7 @@ export default function RecipeEditor({ recipe: saved }: { recipe?: Recipe }) {
           onConfirm={() =>
             change((f) => {
               const sources = f.recipe.sources.filter((s) => s.id !== source.id)
-              return { current: sources[0].id, recipe: { ...f.recipe, sources } }
+              return { ...f, current: sources[0].id, recipe: { ...f.recipe, sources } }
             })
           }
         />

@@ -9,6 +9,7 @@ import {
 } from '@tabler/icons-react'
 import { useEffect, useRef, useState } from 'react'
 import { parseRecipeText, type ParsedRecipe } from '@shared/recipeText'
+import { editableScan, mergeScans } from '@shared/scan'
 import { Icon } from '@/art/Art'
 import { api, messageOf } from '@/lib/api'
 import { cx } from '@/lib/cx'
@@ -16,6 +17,7 @@ import type { Photo } from '@/lib/db'
 import { iconFor } from '@/lib/foods'
 import { minutesText } from '@/lib/cooktext'
 import { original } from '@/lib/photos'
+import { ScanTimer } from './Analysis'
 import { Sheet } from './Sheet'
 import { Face, useHome } from './ui'
 
@@ -107,20 +109,6 @@ function Preview({
 export type Imported = Pick<ParsedRecipe, 'title' | 'servings' | 'minutes' | 'ingredients' | 'steps' | 'tips' | 'tags'>
 
 type Scan = { elapsed: number } & (Awaited<ReturnType<typeof api.recognize>> | { error: string })
-
-function ScanTimer() {
-  const [seconds, setSeconds] = useState(0)
-  useEffect(() => {
-    const start = performance.now()
-    const timer = setInterval(() => setSeconds(Math.floor((performance.now() - start) / 1000)), 1000)
-    return () => clearInterval(timer)
-  }, [])
-  return (
-    <span role="timer" className="num ml-auto text-mute">
-      已用 {seconds} 秒
-    </span>
-  )
-}
 
 function ScanRow({ n, scan, current }: { n: number; scan?: Scan; current: boolean }) {
   const label = <span className="font-semibold">第 {n} 张</span>
@@ -215,9 +203,11 @@ export function ImportSheet({
         finished.push({ ...result, elapsed: performance.now() - start })
         setScans([...finished])
       }
-      const all = finished.flatMap((scan) => ('text' in scan ? [scan.text] : [])).join('\n')
-      setText(all)
-      if (all) setParsed(parseRecipeText(all, { wrapped: true }))
+      const pages = finished.flatMap((scan) => ('recipe' in scan ? [scan] : []))
+      if (!pages.length) return
+      const recipe = mergeScans(pages.map((scan) => scan.recipe))
+      setParsed(recipe)
+      setText(worth(recipe) ? editableScan(recipe) : pages.map((scan) => scan.text).join('\n'))
     })()
     return () => {
       active = false
@@ -317,7 +307,7 @@ export function ImportSheet({
           )}
           <details open={!good} className="group">
             <summary className={cx('mb-2 cursor-pointer text-[14px] text-mute', !good && 'hidden')}>
-              改原文，重新整理
+              {screens ? '编辑整理后的文字' : '改原文，重新整理'}
             </summary>
             <textarea
               ref={box}

@@ -17,7 +17,9 @@ import { Icon } from '@/art/Art'
 import { type Choice, DishPicker } from '@/components/DishPicker'
 import { DrawSheet } from '@/components/DrawSheet'
 import { FoodPicker } from '@/components/FoodPicker'
+import { FridgeSheet } from '@/components/FridgeSheet'
 import { Sheet } from '@/components/Sheet'
+import { TimelineSheet } from '@/components/TimelineSheet'
 import { showToast } from '@/components/Toast'
 import { DishCover, Empty, Face, NameArt, Segmented, useGo, useHome } from '@/components/ui'
 import { messageOf } from '@/lib/api'
@@ -159,6 +161,7 @@ function MenuBoard({ onShop }: { onShop: () => void }) {
   const [adding, setAdding] = useState<string>()
   const [opened, setOpened] = useState<Plan>()
   const [drawing, setDrawing] = useState(false)
+  const [tool, setTool] = useState<'timeline' | 'fridge'>()
   const now = today()
   const days = Array.from({ length: 6 }, (_, i) =>
     dayjs(now)
@@ -238,6 +241,25 @@ function MenuBoard({ onShop }: { onShop: () => void }) {
         </div>
       </section>
 
+      <div className="grid grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          className="btn btn-small !min-h-12 !px-1 hover:!bg-butter-soft"
+          onClick={() => setTool('timeline')}
+        >
+          <Icon name="pot" size={27} />
+          出餐时间线
+        </button>
+        <button
+          type="button"
+          className="btn btn-small !min-h-12 !px-1 hover:!bg-mint-soft"
+          onClick={() => setTool('fridge')}
+        >
+          <Icon name="fridge" size={27} />
+          冰箱剩菜挑战
+        </button>
+      </div>
+
       {missed.length > 0 && (
         <section className="rounded-[18px] border-[1.5px] border-dashed border-faint px-4 py-3">
           <h3 className="text-[14px] text-mute">前两天点了没做的，挪到今天？</h3>
@@ -301,6 +323,8 @@ function MenuBoard({ onShop }: { onShop: () => void }) {
       )}
       {opened && <PlanSheet plan={opened} onClose={() => setOpened(undefined)} />}
       {drawing && <DrawSheet onClose={() => setDrawing(false)} />}
+      {tool === 'timeline' && <TimelineSheet plans={todays} onClose={() => setTool(undefined)} />}
+      {tool === 'fridge' && <FridgeSheet onClose={() => setTool(undefined)} />}
     </div>
   )
 }

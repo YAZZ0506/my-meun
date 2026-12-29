@@ -14,6 +14,7 @@ import sharp from 'sharp'
 import { createApp } from '../server/app.ts'
 import { root } from '../server/config.ts'
 import { openDb } from '../server/store.ts'
+import { readScan } from '../shared/scan.ts'
 
 const review = join(root, 'dist/review')
 const PHONE = {
@@ -32,12 +33,40 @@ const text = (p, value, exact = false) => p.getByText(value, { exact }).filter({
 const seen = (locator) => locator.waitFor({ state: 'visible' })
 const tab = (p, name) => p.getByRole('navigation').getByRole('button', { name, exact: true })
 
+function scanReply(text, ingredients, steps, model = 'grok-4.7-xhigh-fast') {
+  const result = JSON.stringify({
+    text,
+    title: '',
+    servings: 0,
+    minutes: 0,
+    tips: '',
+    tags: [],
+    ingredients: ingredients.map(([name, amount = '']) => ({ name, amount, group: '' })),
+    steps,
+  })
+  return { ...readScan(result), model }
+}
+
 /** 一张带拍摄时间的“照片” */
 async function picture(color, taken) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="700"><rect width="900" height="700" fill="#d9c7a8"/><circle cx="450" cy="350" r="290" fill="#fbf8f1"/><circle cx="450" cy="350" r="215" fill="${color}"/></svg>`
   let image = sharp(Buffer.from(svg)).jpeg()
   if (taken) image = image.withExif({ IFD2: { DateTimeOriginal: taken } })
   return { name: '饭.jpg', mimeType: 'image/jpeg', buffer: await image.toBuffer() }
+}
+
+/** AI 场景只用临时菜谱和模拟响应，不调用真实模型。 */
+async function sampleDish(page, url) {
+  await page.goto(`${url}/recipes/new`)
+  await field(page, '菜名').fill('番茄炒蛋')
+  await field(page, '写一样食材').fill('番茄 2 个、鸡蛋 3 个、白糖 2 小勺、盐 30 克')
+  await page.keyboard.press('Enter')
+  await seen(button(page, '白糖的用量'))
+  await button(page, '加一步').click()
+  await field(page, '第 1 步').fill('番茄切块，用蒜末和鸡蛋一起炒熟')
+  await button(page, '10 分钟').click()
+  await button(page, '存好').click()
+  await seen(button(page, '菜谱体检'))
 }
 
 async function kitchen(browser, name, run) {
@@ -88,6 +117,7 @@ async function kitchen(browser, name, run) {
   }
   /** 横向不能滚；顺手留一张图给人看 */
   async function check(page, label) {
+    await page.locator('.anim-hop').first().waitFor({ state: 'hidden' })
     const [content, width] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth])
     assert.ok(content <= width, `${label} 在 ${width} 宽时横向溢出到 ${content}`)
     await page.waitForTimeout(260)
@@ -358,7 +388,19 @@ const SCENES = {
   async 识字({ open, check }) {
     const phone = await open('喵喵')
     const original = '食材\n番茄 2 个\n鸡蛋 3 个\n做法\n1. 先炒鸡蛋盛出\n2. 再炒番茄 3 分钟'
-    await phone.route('**/api/ocr', (route) => route.fulfill({ json: { text: original, model: 'Gemini Neon' } }))
+    await phone.route('**/api/ocr', (route) =>
+      route.fulfill({
+        json: scanReply(
+          original,
+          [
+            ['番茄', '2 个'],
+            ['鸡蛋', '3 个'],
+          ],
+          ['先炒鸡蛋盛出', '再炒番茄 3 分钟'],
+          'Gemini Neon',
+        ),
+      }),
+    )
     const shot = await sharp(
       Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="640"><rect width="1100" height="640" fill="white"/><g font-family="PingFang SC" font-size="52" fill="black">
       <text x="45" y="100">食材</text><text x="45" y="190">番茄 2 个</text><text x="45" y="280">鸡蛋 3 个</text><text x="45" y="390">做法</text><text x="45" y="480">1. 先炒鸡蛋盛出</text><text x="45" y="570">2. 再炒番茄 3 分钟</text></g></svg>`),
@@ -383,6 +425,55 @@ const SCENES = {
     await seen(phone.getByRole('button', { name: /开始计时 3\s*分钟/ }))
   },
 
+  async 花菜分镜({ open, check }) {
+    const phone = await open('喵喵')
+    const original =
+      '锅里少油放花菜 盐 大火炒至两面微焦\n油热放豆瓣酱 干辣椒 蒜末炒香\n倒入花菜，放一勺生抽\n一勺蚝油，适量盐鸡精翻炒\n把青椒放进去，大火炒断生即可'
+    const steps = [
+      '锅里少油，放花菜、盐，大火炒至两面微焦。',
+      '油热放豆瓣酱、干辣椒、蒜末炒香。',
+      '倒入花菜，放一勺生抽、一勺蚝油、适量盐和鸡精翻炒。',
+      '把青椒放进去，大火炒断生即可。',
+    ]
+    const reply = scanReply(
+      original,
+      [
+        ['花菜'],
+        ['油', '少许'],
+        ['盐', '适量'],
+        ['豆瓣酱'],
+        ['干辣椒'],
+        ['蒜末'],
+        ['生抽', '一勺'],
+        ['蚝油', '一勺'],
+        ['鸡精', '适量'],
+        ['青椒'],
+        ['小红书号', '123456789'],
+      ],
+      steps,
+    )
+    await phone.route('**/api/ocr', (route) => route.fulfill({ json: reply }))
+    await tab(phone, '菜谱').click()
+    await button(phone, '存第一道菜').click()
+    await field(phone, '菜名').fill('炒花菜')
+    await phone.getByLabel('选截图来识字').setInputFiles(await picture('#a9bb41'))
+    await seen(text(phone, 'grok-4.7-xhigh-fast', true))
+    await seen(text(phone, '食材 10 样', true))
+    await seen(text(phone, '步骤 4 步', true))
+    assert.equal(await text(phone, '小红书号').count(), 0)
+    await check(phone, '食材与四步做法')
+    await text(phone, '查看原文', true).click()
+    assert.equal(await phone.getByLabel('截图识别状态').locator('details[open] p').innerText(), original)
+    await text(phone, '收起原文', true).click()
+    await text(phone, '编辑整理后的文字').click()
+    assert.match(await field(phone, '做法原文').inputValue(), /生抽 一勺\n蚝油 一勺/)
+    await button(phone, '放进菜谱').click()
+    assert.equal(await field(phone, '菜名').inputValue(), '炒花菜')
+    assert.equal(await button(phone, '生抽的用量').innerText(), '一勺')
+    assert.equal(await button(phone, '蚝油的用量').innerText(), '一勺')
+    for (const [i, step] of steps.entries()) assert.equal(await field(phone, `第 ${i + 1} 步`).inputValue(), step)
+  },
+
   async 多图识字({ open, check }) {
     const phone = await open('汪汪', { ...PHONE, viewport: { width: 340, height: 740 } })
     const first = Promise.withResolvers()
@@ -391,13 +482,13 @@ const SCENES = {
     await phone.route('**/api/ocr', async (route) => {
       if (++calls === 1) {
         await first.promise
-        return route.fulfill({ json: { text: '食材\n青菜 1 把', model: 'Gemini Neon' } })
+        return route.fulfill({ json: scanReply('食材\n青菜 1 把', [['青菜', '1 把']], [], 'Gemini Neon') })
       }
       if (calls === 2) {
         await second.promise
         return route.fulfill({ status: 503, json: { error: '截图识别功能不可用' } })
       }
-      return route.fulfill({ json: { text: '做法\n1. 炒青菜 2 分钟', model: 'auto' } })
+      return route.fulfill({ json: scanReply('做法\n1. 炒青菜 2 分钟', [['青菜']], ['炒青菜 2 分钟'], 'auto') })
     })
     await phone.goto(`${new URL(phone.url()).origin}/recipes/new`)
     await phone
@@ -425,8 +516,296 @@ const SCENES = {
     assert.equal(await phone.getByRole('timer').count(), 0)
     await text(phone, '收起原文', true).click()
     await check(phone, '保留成功结果')
-    await text(phone, '改原文，重新整理').click()
+    await text(phone, '编辑整理后的文字').click()
     assert.equal(await field(phone, '做法原文').inputValue(), '食材\n青菜 1 把\n做法\n1. 炒青菜 2 分钟')
+  },
+
+  async 体检确认({ open, check, url }) {
+    const phone = await open('喵喵', { ...PHONE, viewport: { width: 340, height: 740 } })
+    const press = (name) => button(phone, name).click()
+    await sampleDish(phone, url)
+    const inputs = []
+    await phone.route('**/api/ai', (route) => {
+      inputs.push(route.request().postDataJSON())
+      if (inputs.length === 1) return route.fulfill({ status: 503, json: { error: '厨房 AI 功能不可用' } })
+      return route.fulfill({
+        json: {
+          model: 'Gemini Neon',
+          summary: '有一处用量需要核对，还漏写了一样食材。',
+          suggestions: [
+            { kind: '待核对', reason: '两人份写了 30 克盐，请核对原图的小数点。', change: null },
+            {
+              kind: '问题',
+              reason: '第 1 步用到蒜末，食材里没有蒜。',
+              change: { field: 'ingredient', name: '蒜', amount: '2 瓣' },
+            },
+            {
+              kind: '建议',
+              reason: '鸡蛋先盛出，减少过度加热。',
+              change: { field: 'step', index: 1, value: '先炒蛋盛出，炒好番茄再回锅' },
+            },
+          ],
+        },
+      })
+    })
+    await press('菜谱体检')
+    assert.equal(inputs.length, 0)
+    await press('开始体检')
+    await seen(text(phone, '厨房 AI 功能不可用'))
+    await press('开始体检')
+    await seen(text(phone, 'Gemini Neon'))
+    assert.deepEqual(Object.keys(inputs[1]).sort(), ['method', 'name', 'task'])
+    assert.equal(inputs[1].task, 'check')
+    assert.equal(await phone.getByRole('checkbox').count(), 2)
+    assert.equal(await phone.getByRole('checkbox', { checked: true }).count(), 0)
+    assert.ok(await button(phone, '勾选想用的建议').isDisabled())
+    await field(phone, '采纳补充食材').check()
+    await text(phone, '改为：蒜 2 瓣').scrollIntoViewIfNeeded()
+    await check(phone, '逐条对比')
+    await phone.getByRole('dialog').getByRole('button', { name: '关闭' }).click()
+    await press('编辑菜谱')
+    await seen(field(phone, '菜名'))
+    assert.equal(await button(phone, '蒜的用量').count(), 0)
+    await press('返回')
+    const choose = async () => {
+      await press('菜谱体检')
+      await press('开始体检')
+      await field(phone, '采纳补充食材').check()
+      await press('确认 1 条，去编辑')
+    }
+    await choose()
+    await seen(text(phone, '已带入建议'))
+    assert.equal(await button(phone, '蒜的用量').innerText(), '2 瓣')
+    assert.equal(await field(phone, '第 1 步').inputValue(), '番茄切块，用蒜末和鸡蛋一起炒熟')
+    await press('返回')
+    await press('先放着，回头接着写')
+    assert.equal(await text(phone, '2 瓣', true).count(), 0)
+    await choose()
+    await seen(text(phone, '这道菜还有草稿'))
+    await phone.getByRole('dialog').getByRole('button', { name: '关闭' }).click()
+    await press('编辑菜谱')
+    await press('存好')
+    await seen(text(phone, '2 瓣', true))
+  },
+
+  async 建议过期({ open, url, sync }) {
+    const phone = await open('喵喵')
+    await sampleDish(phone, url)
+    const dish = phone.url()
+    await phone.goto(url)
+    await sync(phone)
+    const other = await open('汪汪')
+    await phone.route('**/api/ai', (route) =>
+      route.fulfill({
+        json: {
+          model: 'grok-4.7-xhigh-fast',
+          summary: '考虑备菜时间',
+          suggestions: [{ kind: '建议', reason: '加上备菜时间', change: { field: 'minutes', value: 15 } }],
+        },
+      }),
+    )
+    await phone.goto(dish)
+    await button(phone, '菜谱体检').click()
+    await button(phone, '开始体检').click()
+    await field(phone, '采纳总时长').check()
+    await button(phone, '确认 1 条，去编辑').click()
+    await seen(text(phone, '已带入建议'))
+    await other.goto(dish)
+    await button(other, '编辑菜谱').click()
+    await field(other, '菜名').fill('另一部手机改的菜谱')
+    await button(other, '存好').click()
+    await seen(text(other, '另一部手机改的菜谱'))
+    await other.goto(url)
+    await sync(other)
+    await phone.reload()
+    await seen(text(phone, '菜谱已更新，请重新分析后再确认'))
+    assert.ok(await button(phone, '存好').isDisabled())
+    await button(phone, '放弃草稿').click()
+    await seen(text(phone, '另一部手机改的菜谱'))
+  },
+
+  async 口味分析({ open, url, check }) {
+    const phone = await open('汪汪')
+    const press = (name) => button(phone, name).click()
+    await sampleDish(phone, url)
+    const inputs = []
+    await phone.route('**/api/ai', (route) => {
+      inputs.push(route.request().postDataJSON())
+      return route.fulfill({
+        json: {
+          model: 'Gemini Neon',
+          summary: 'm-wang 上次觉得偏甜。还没有 m-miao 对这一版的反馈。',
+          suggestions: [
+            {
+              kind: '建议',
+              reason: '上次用了两小勺糖，试着先放一勺，出锅前尝味。',
+              change: { field: 'amount', index: 3, value: '1 小勺' },
+            },
+          ],
+        },
+      })
+    })
+    await press('口味分析')
+    await seen(text(phone, '这版做法还没有反馈'))
+    await press('知道了')
+    await press('记一次')
+    await press('成品照、评分、下次记得')
+    await press('4 分：很好吃')
+    await field(phone, '下次记得').fill('有点甜，下次少放糖')
+    await press('记好了')
+    await seen(text(phone, '下次：有点甜'))
+    await press('返回')
+    await press('口味分析')
+    await field(phone, '包含第 1 次反馈').uncheck()
+    assert.ok(await button(phone, '分析选中的 0 次反馈').isDisabled())
+    await field(phone, '包含第 1 次反馈').check()
+    assert.equal(inputs.length, 0)
+    await press('分析选中的 1 次反馈')
+    await seen(text(phone, '汪汪 上次觉得偏甜'))
+    assert.equal(inputs[0].task, 'taste')
+    assert.equal(inputs[0].history[0].nextTime, '有点甜，下次少放糖')
+    assert.deepEqual(inputs[0].history[0].tastes, [{ person: 'm-wang', score: 4, text: '' }])
+    assert.doesNotMatch(JSON.stringify(inputs[0]), /喵喵|汪汪|[0-9a-f]{32}/)
+    await field(phone, '采纳白糖').check()
+    await check(phone, '保留原版')
+    await press('确认 1 条，去编辑')
+    assert.equal(await field(phone, '作者或版本名').inputValue(), '我们家的版本')
+    assert.equal(await button(phone, '白糖的用量').innerText(), '1 小勺')
+    await press('存好')
+    await seen(text(phone, '2 小勺', true))
+    await button(phone, '我们家的版本', false).click()
+    await seen(text(phone, '1 小勺', true))
+    await press('口味分析')
+    await seen(text(phone, '这版做法还没有反馈'))
+    assert.equal(inputs.length, 1)
+  },
+
+  async 出餐时间线({ open, url, check }) {
+    const phone = await open('喵喵', { ...PHONE, viewport: { width: 340, height: 740 } })
+    const press = (name) => button(phone, name).click()
+    await sampleDish(phone, url)
+    await press('排进菜单')
+    await button(phone, '今天', false).click()
+    await seen(text(phone, '今天的菜单加上了'))
+    await press('返回')
+    await tab(phone, '菜单').click()
+    const inputs = []
+    await phone.route('**/api/ai', (route) => {
+      inputs.push(route.request().postDataJSON())
+      return route.fulfill({
+        json: {
+          model: 'auto',
+          dishes: [
+            { dish: 1, stages: [{ action: '炒番茄，放入鸡蛋翻匀', minutes: 10, tool: '炒锅', active: true }] },
+            {
+              dish: 2,
+              stages: [
+                { action: '切葱姜，处理鱼', minutes: 8, tool: '无', active: true },
+                { action: '蒸鱼，注意火候', minutes: 10, tool: '蒸锅', active: true },
+              ],
+            },
+          ],
+        },
+      })
+    })
+    await press('出餐时间线')
+    await press('选菜')
+    await field(phone, '搜菜谱，或者直接写菜名').fill('清蒸鱼')
+    await press('加「清蒸鱼」')
+    await button(phone, '排进时间线', false).click()
+    await press('安排这 2 道菜')
+    await seen(text(phone, '18:42', true))
+    assert.equal(inputs[0].task, 'timeline')
+    assert.deepEqual(
+      inputs[0].dishes.map((d) => d.name),
+      ['番茄炒蛋', '清蒸鱼'],
+    )
+    assert.equal(inputs[0].dishes[1].method, null)
+    await check(phone, '两人两灶')
+    await text(phone, '调整时间和分工', true).click()
+    await press('灶眼减一')
+    await seen(text(phone, '18:32', true))
+    await press('我来做')
+    await field(phone, '开饭时间').fill('00:10')
+    await seen(text(phone, '前一天 23:42', true))
+    assert.equal(inputs.length, 1)
+    await phone.getByRole('dialog').getByRole('button', { name: '关闭' }).click()
+    assert.equal(await text(phone, '清蒸鱼').count(), 0)
+  },
+
+  async 冰箱挑战({ open, url, check }) {
+    const phone = await open('喵喵')
+    const press = (name) => button(phone, name).click()
+    await sampleDish(phone, url)
+    await press('编辑菜谱')
+    await press('另一种做法')
+    await field(phone, '写一样食材').fill('番茄 1 个、鸡蛋 2 个')
+    await phone.keyboard.press('Enter')
+    await press('加一步')
+    await field(phone, '第 1 步').fill('第二版：鸡蛋炒好后再放番茄')
+    await press('存好')
+    await seen(button(phone, '菜谱体检'))
+    await press('返回')
+    await tab(phone, '菜单').click()
+    const inputs = []
+    let photos = 0
+    await phone.route('**/api/ai/fridge', (route) => {
+      photos++
+      assert.equal(route.request().headers()['content-type'], 'image/jpeg')
+      return route.fulfill({ json: { model: 'Gemini Neon', foods: ['西红柿', '鸡蛋', '茄子'] } })
+    })
+    await phone.route('**/api/ai', (route) => {
+      inputs.push(route.request().postDataJSON())
+      return route.fulfill({
+        json: {
+          model: 'Gemini Neon',
+          ideas: [
+            {
+              name: '葱花蒸蛋',
+              minutes: 15,
+              ingredients: [
+                { name: '鸡蛋', amount: '2 个' },
+                { name: '小葱', amount: '1 根' },
+                { name: '盐', amount: '少许' },
+              ],
+              steps: ['加水和少许盐打散鸡蛋', '蒸熟，撒葱花'],
+            },
+          ],
+        },
+      })
+    })
+    await press('冰箱剩菜挑战')
+    await phone.getByLabel('选择冰箱照片').setInputFiles(await picture('#c63928'))
+    await seen(button(phone, '识别照片'))
+    assert.equal(photos, 0)
+    await press('识别照片')
+    await seen(text(phone, 'Gemini Neon', true))
+    assert.equal(photos, 1)
+    assert.equal(await field(phone, '手头的食材').inputValue(), '番茄、鸡蛋、茄子')
+    await check(phone, '确认识别的食材')
+    await field(phone, '手头的食材').fill('西红柿、鸡蛋')
+    await press('用这 2 样找菜谱')
+    await seen(text(phone, '食材都对上了'))
+    assert.equal(inputs.length, 0)
+    await check(phone, '已有做法')
+    await text(phone, '食材都对上了').click()
+    await seen(text(phone, '第二版：鸡蛋炒好后再放番茄'))
+    await press('返回')
+    await press('冰箱剩菜挑战')
+    await field(phone, '手头的食材').fill('鸡蛋')
+    await press('用这 1 样找菜谱')
+    await press('试试新菜')
+    await press('推荐新做法')
+    await text(phone, '葱花蒸蛋').click()
+    await seen(text(phone, '还差 2 样：小葱、盐'))
+    assert.deepEqual(inputs, [{ task: 'ideas', foods: ['鸡蛋'] }])
+    await check(phone, '新做法')
+    await press('选这份，去编辑新菜谱')
+    assert.equal(await field(phone, '菜名').inputValue(), '葱花蒸蛋')
+    await press('返回')
+    await press('不要这次的改动')
+    await tab(phone, '菜谱').click()
+    assert.equal(await text(phone, '葱花蒸蛋').count(), 0)
   },
 
   /** 出去吃、从相册补记、日历、搜索、编辑和删除 */
