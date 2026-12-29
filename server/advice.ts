@@ -2,6 +2,7 @@ import {
   type AdviceRequest,
   fridgeResult,
   ideasResult,
+  parseCursorJson,
   type Review,
   type ReviewRequest,
   reviewResult,
@@ -58,7 +59,7 @@ function validChanges({ method }: ReviewRequest, { suggestions }: Review) {
 function parseResult(input: AdviceRequest | Uint8Array, text: string) {
   let json: unknown
   try {
-    json = JSON.parse(text)
+    json = parseCursorJson(text)
   } catch {
     return null
   }

@@ -10,6 +10,16 @@ const caption = `锅里少油放花菜 盐 大火炒至两面微焦
 const food = (name: string, amount = '', group = '') => ({ name, amount, group })
 const page = { text: caption, title: '', servings: 0, minutes: 0, tips: '', tags: [], ingredients: [], steps: [] }
 
+it('Grok 4.6 的进度句与 JSON 连在一起时只去前言，不截正文或接受多个结果', () => {
+  const progress = '先读取当前目录的 `input.jpg`，只根据图中文字做转录和整理。'
+  const output = JSON.stringify({ ...page, steps: ['放一勺生抽', '翻炒'], tips: '原文有 {括号} 和 [备注]' })
+  expect(readScan(progress + output)).toEqual(readScan(output))
+  expect(readScan(progress + output).text).toBe(caption)
+  expect(() => readScan(progress + output + '额外解释')).toThrow()
+  expect(() => readScan(progress + output + output)).toThrow()
+  expect(() => readScan(`[${output}]`)).toThrow()
+})
+
 it('花菜拼图：保留分镜字幕，食材只取名称和各自用量，四段做法不会拼成一大步', () => {
   const ingredients = [
     food('花菜'),

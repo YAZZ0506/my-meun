@@ -217,7 +217,7 @@ it('未配置密钥时直接返回 503；配置后校验图片，CLI 不可用�
   expect(await readdir(cfg.dataDir)).toEqual([])
 })
 
-it.each(['auto', 'cursor-grok-4.6-medium-fast'])(
+it.each(['auto', 'cursor-grok-4.6-high-fast'])(
   'Cursor CLI (%s) 在独立目录识别，解析正文并在成功和异常后清理',
   async (model) => {
     const cookie = await login()
@@ -339,7 +339,7 @@ assert.deepEqual(JSON.parse(fs.readFileSync('input.json')), ${JSON.stringify(che
 assert.equal(fs.realpathSync(process.env.HOME), process.cwd())
 assert.equal(process.env.ACCESS_CODE, undefined)
 fs.writeFileSync(__dirname + '/cwd', process.cwd())
-process.stdout.write(JSON.stringify({result:'> Auto routed to Gemini Neon\\n\\n' + JSON.stringify(${JSON.stringify(reply)})}))
+process.stdout.write(JSON.stringify({result:'> Auto routed to Gemini Neon\\n\\n先读取 input.json。' + JSON.stringify(${JSON.stringify(reply)})}))
 `,
     { mode: 0o700 },
   )

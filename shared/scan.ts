@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { parseCursorJson } from './advice.ts'
 import type { ParsedIngredient, ParsedRecipe } from './recipeText.ts'
 
 const page = z.strictObject({
@@ -25,7 +26,7 @@ const withoutCredit = (s: string) =>
 
 /** 原文用于逐张核对。整理结果单独校验，绝不把整段字幕再当食材切一遍。 */
 export function readScan(result: string): Omit<RecipeScan, 'model'> {
-  const { text, ingredients, steps, title, tips, tags, ...rest } = page.parse(JSON.parse(result))
+  const { text, ingredients, steps, title, tips, tags, ...rest } = page.parse(parseCursorJson(result))
   const intro: string[] = []
   const items: ParsedIngredient[] = []
   for (const item of ingredients) {

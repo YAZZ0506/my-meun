@@ -33,7 +33,7 @@ const text = (p, value, exact = false) => p.getByText(value, { exact }).filter({
 const seen = (locator) => locator.waitFor({ state: 'visible' })
 const tab = (p, name) => p.getByRole('navigation').getByRole('button', { name, exact: true })
 
-const AI_MODEL = 'cursor-grok-4.6-medium-fast'
+const AI_MODEL = 'cursor-grok-4.6-high-fast'
 function scanReply(text, ingredients, steps, model = AI_MODEL) {
   const result = JSON.stringify({
     text,
@@ -45,7 +45,8 @@ function scanReply(text, ingredients, steps, model = AI_MODEL) {
     ingredients: ingredients.map(([name, amount = '']) => ({ name, amount, group: '' })),
     steps,
   })
-  return { ...readScan(result), model }
+  const prefix = model === AI_MODEL ? '先读取当前目录的 `input.jpg`，只根据图中文字做转录和整理。' : ''
+  return { ...readScan(prefix + result), model }
 }
 
 /** 一张带拍摄时间的“照片” */
@@ -431,16 +432,16 @@ const SCENES = {
     const original =
       '锅里少油放花菜 盐 大火炒至两面微焦\n油热放豆瓣酱 干辣椒 蒜末炒香\n倒入花菜，放一勺生抽\n一勺蚝油，适量盐鸡精翻炒\n把青椒放进去，大火炒断生即可'
     const steps = [
-      '锅里少油，放花菜、盐，大火炒至两面微焦。',
-      '油热放豆瓣酱、干辣椒、蒜末炒香。',
-      '倒入花菜，放一勺生抽、一勺蚝油、适量盐和鸡精翻炒。',
-      '把青椒放进去，大火炒断生即可。',
+      '锅里少油放花菜、盐，大火炒至两面微焦',
+      '油热放豆瓣酱、干辣椒、蒜末炒香',
+      '倒入花菜，放一勺生抽、一勺蚝油，适量盐鸡精翻炒',
+      '把青椒放进去，大火炒断生即可',
     ]
     const reply = scanReply(
       original,
       [
+        ['油', '少'],
         ['花菜'],
-        ['油', '少许'],
         ['盐', '适量'],
         ['豆瓣酱'],
         ['干辣椒'],

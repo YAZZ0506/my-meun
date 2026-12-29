@@ -3,6 +3,14 @@ import { PEOPLE } from './model.ts'
 
 export const CURSOR_TIMEOUT_MS = 180_000
 
+/** CLI 有时把「先读取当前目录的 input.jpg…」直接放在 JSON 前面。
+ * 只跳过前置说明，从第一个对象或数组开始完整解析，多个结果或尾随文字仍拒绝。
+ */
+export function parseCursorJson(result: string): unknown {
+  const start = result.search(/[\[{]/)
+  return JSON.parse(start > 0 ? result.slice(start) : result)
+}
+
 // 一次分析的文本，不是可同步的菜谱。没有记录编号、来源链接、照片或组合来源。
 const text = z.string().trim().min(1)
 const name = text.max(80)
