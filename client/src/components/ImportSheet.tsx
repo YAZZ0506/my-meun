@@ -1,4 +1,4 @@
-// 现成的做法贴进来，自动拆成食材和步骤；截图先交给 Cursor 识字
+// 现成的做法贴进来，自动拆成食材和步骤；截图先交给 AI 识字
 import {
   IconAlertCircle,
   IconChevronDown,
@@ -137,14 +137,12 @@ function ScanRow({ n, scan, current }: { n: number; scan?: Scan; current: boolea
       <span className="min-w-0">
         <span className="flex flex-wrap items-baseline gap-x-2">
           {label}
-          <span className={failed ? 'text-tomato-deep' : 'text-mint-deep'}>{failed ? '识别失败' : '已识别'}</span>
-          <span className="num text-[13px] text-mute">
+          <span className={failed ? 'text-tomato-deep' : 'text-mint-deep'}>{failed ? '识别失败' : 'AI 已识别'}</span>
+          <span className={cx('num text-[13px] text-mute', !failed && 'max-[380px]:basis-full')}>
             {scan.elapsed < 1000 ? '不到 1 秒' : `${(scan.elapsed / 1000).toFixed(1)} 秒`}
           </span>
         </span>
-        <span className="mt-0.5 block text-[13px] text-mute [overflow-wrap:anywhere]">
-          {failed ? scan.error : scan.model === 'auto' ? '自动选择模型' : scan.model}
-        </span>
+        {failed && <span className="mt-0.5 block text-[13px] text-mute [overflow-wrap:anywhere]">{scan.error}</span>}
       </span>
     </span>
   )

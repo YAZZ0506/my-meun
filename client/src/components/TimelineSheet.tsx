@@ -173,7 +173,7 @@ export function TimelineSheet({ plans, onClose }: { plans: Plan[]; onClose: () =
               </p>
             )}
             <p className="text-[14px] leading-relaxed text-mute">
-              只把选中的菜名和做法文字交给 Cursor 拆工序，不改菜单。每种锅具按一口算，电器不占灶。
+              只把选中的菜名和做法文字交给 AI 拆工序，不改菜单。每种锅具按一口算，电器不占灶。
             </p>
           </>
         ) : !time ? (

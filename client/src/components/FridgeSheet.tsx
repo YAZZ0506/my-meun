@@ -88,7 +88,7 @@ function Matches({ foods, onBack, onClose }: { foods: string[]; onBack: () => vo
       ) : (
         <>
           <p className="text-[14px] leading-relaxed text-mute">
-            只把核对过的食材名发给 Cursor，搭配两人份新菜。除了清水，每道最多再补两样，含油盐调料。
+            只把核对过的食材名发给 AI，搭配两人份新菜。除了清水，每道最多再补两样，含油盐调料。
           </p>
           {status}
           {!result ? (
@@ -200,7 +200,7 @@ export function FridgeSheet({ onClose }: { onClose: () => void }) {
             </span>
           </PhotoInput>
           <p className="text-[14px] leading-relaxed text-mute">
-            点「识别照片」才会把这张图发给 Cursor，不存进厨房相册。也可以直接写食材。
+            点「识别照片」才会把这张图发给 AI，不存进厨房相册。也可以直接写食材。
           </p>
           {file && !scan.result && (
             <button type="button" disabled={scan.busy} className="btn btn-butter" onClick={() => void recognize(file)}>

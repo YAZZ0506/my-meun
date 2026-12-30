@@ -1,6 +1,6 @@
 // 从底部弹出的面板。放在 #root 外面，打开时把底下的页面整个设成 inert，焦点就不会跑出去
 import { IconX } from '@tabler/icons-react'
-import { type ReactNode, useEffect, useRef } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { cx } from '@/lib/cx'
 
@@ -52,6 +52,7 @@ export function Sheet({
 }) {
   useOverlay(onClose)
   const panel = useRef<HTMLDivElement>(null)
+  const [expanded, setExpanded] = useState(false)
   useEffect(() => {
     if (!panel.current?.contains(document.activeElement)) panel.current?.focus({ preventScroll: true })
   }, [])
@@ -74,11 +75,12 @@ export function Sheet({
         aria-label={title}
         tabIndex={-1}
         className={cx(
-          'anim-sheet relative flex max-h-[min(92dvh,calc(100dvh-var(--keyboard)-12px))] w-full max-w-[560px] flex-col rounded-t-[26px] border-[1.5px] border-b-0 border-ink bg-cream outline-none',
-          tall && 'h-[92dvh]',
+          'anim-sheet sheet-panel relative flex w-full max-w-[560px] flex-col border-[1.5px] border-b-0 bg-cream outline-none',
+          tall && 'h-full',
+          expanded && 'sheet-expanded',
         )}
       >
-        <div className="flex shrink-0 items-center gap-2 px-4 pt-3.5 pb-2.5">
+        <div className="sheet-heading flex shrink-0 items-center gap-2 px-4 pb-2.5">
           <span className="w-9" />
           <h2 className="min-w-0 flex-1 truncate text-center text-[17px] font-semibold">{title}</h2>
           <button
@@ -91,6 +93,10 @@ export function Sheet({
           </button>
         </div>
         <div
+          onScroll={(e) => {
+            // 展开后内容可能刚好放得下，不能因为滚动位置归零就立刻收回。
+            if (!expanded && e.currentTarget.scrollTop > 0) setExpanded(true)
+          }}
           className={cx(
             'min-h-0 flex-1 overflow-y-auto overscroll-contain px-4',
             footer ? 'pb-3' : 'pb-[max(18px,env(safe-area-inset-bottom))]',

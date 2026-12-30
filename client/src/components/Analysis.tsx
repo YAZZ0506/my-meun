@@ -57,7 +57,7 @@ export function useAnalysis<T>(pending: string) {
   ) : result ? (
     <div role="status" className="flex items-center gap-1.5 text-[13px] text-mute">
       <IconCircleCheck size={17} className="shrink-0 text-mint-deep" />
-      <span className="[overflow-wrap:anywhere]">{result.model === 'auto' ? '自动选择模型' : result.model}</span>
+      <span>AI 分析完成</span>
       <span className="num shrink-0">
         · {result.elapsed < 1000 ? '不到 1 秒' : `${(result.elapsed / 1000).toFixed(1)} 秒`}
       </span>

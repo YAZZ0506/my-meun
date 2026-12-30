@@ -103,7 +103,7 @@ export function ReviewSheet({ recipe, source, task, onClose }: ReviewTarget & { 
             history.length ? (
               <>
                 <p className="text-[14px] leading-relaxed text-mute">
-                  只把这版做法和勾选的下厨记录、评分与短评发给 Cursor，不附昵称和照片。
+                  只把这版做法和勾选的下厨记录、评分与短评发给 AI，不附昵称和照片。
                 </p>
                 <div className="card rows">
                   {history.map(({ at, feedback }, i) => (
@@ -146,7 +146,7 @@ export function ReviewSheet({ recipe, source, task, onClose }: ReviewTarget & { 
           ) : (
             <p className="rounded-2xl bg-butter-soft p-4 text-[15px] leading-relaxed">
               {hasText
-                ? '检查用量、食材遗漏、步骤和时间是否合理。只把菜名和当前做法的文字发给 Cursor，不含照片和下厨记录。'
+                ? '检查用量、食材遗漏、步骤和时间是否合理。只把菜名和当前做法的文字发给 AI，不含照片和下厨记录。'
                 : '这版还没有文字做法。先写上食材或步骤，再来体检。'}
             </p>
           ))}
